@@ -243,6 +243,35 @@ async function selectPass(seq, t = null, view = null) {
   if (t != null) seek(t);
 }
 
+// Curated items are video clips (BAM) or bead photos (AIMEN SAW): never put a photo in a <video>.
+const isImageUrl = (u) => /\.(jpe?g|png|gif|webp)(\?|#|$)/i.test(String(u || ""));
+function mediaEl(url, opts = {}) {
+  if (isImageUrl(url)) return h("img", { src: url, alt: opts.alt || "bead photo", class: opts.cls || null, loading: "lazy" });
+  return h("video", { src: url, muted: true, autoplay: true, loop: true, playsinline: true, ...(opts.controls ? { controls: true } : {}) });
+}
+
+// Passes with real process-camera video (BAM tandem-GMAW); AIMEN SAW was recorded without a camera.
+function videoPasses() {
+  const ps = (S.passes || []).filter((p) => p.has_video && !p.synthetic);
+  return ps.length ? ps : (S.passes || []).filter((p) => p.has_video);
+}
+function bestVideoPass() {
+  const ps = videoPasses();
+  return ps.find((p) => (p.violation_count || 0) > 0) || ps[0] || null;
+}
+function renderStageEmpty(media) {
+  const box = $("#stageEmpty");
+  box.innerHTML = "";
+  if (media.photos?.length) { box.append(h("div", {}, "No video for this pass — see the bead photo")); return; }
+  const why = isReal() && S.detail?.source?.id === "aimen_saw"
+    ? "Submerged-arc welding hides the arc under flux, so the AIMEN SAW dataset has no camera video for this bead — signals-only replay."
+    : "No camera video for this pass — signals-only replay.";
+  const vp = bestVideoPass();
+  box.append(h("div", { class: "se-in" }, h("div", {}, why),
+    vp && vp.sequence_name !== S.seq ? h("button", { class: "btn small", onclick: () => selectPass(vp.sequence_name) },
+      `▶ Open a weld with real camera video (${vp.pass_label ? `${vp.spool_id} ${vp.pass_label}` : vp.sequence_name})`) : null));
+}
+
 function availableViews() {
   const m = S.detail?.media || {}, synth = !!S.detail?.source?.synthetic;
   const v = [];
@@ -317,7 +346,7 @@ function setView(view, force = false) {
   vSecond.removeAttribute("src");
   S.offset = 0;
   let src = view === "photo" ? null : media[view === "sim2real" ? "torch" : view];
-  const vcap = media.video?.caption || "TORCH CAM · SIMULATOR";
+  const vcap = media.video?.caption || (isReal() ? "NO CAMERA ON THIS PASS · SIGNALS ONLY" : "TORCH CAM · SIMULATOR");
   $("#capMain").textContent = { torch: vcap, edge: media.video?.real ? "CONTROL · EDGE (from the real video)" : "CONTROL · EDGE", depth: "CONTROL · DEPTH", sim2real: "SIMULATOR" }[view] || "";
   $("#capMain").classList.toggle("real", !!media.video?.real && (view === "torch" || view === "edge"));
   if (view === "photo") renderPhotoView();
@@ -338,7 +367,7 @@ function setView(view, force = false) {
   } else vMain.loop = false;
   stage.classList.toggle("hud-on", !stage.classList.contains("split") && view !== "photo");
   $("#stageEmpty").classList.toggle("hidden", !!src || view === "photo");
-  $("#stageEmpty").textContent = media.photos?.length ? "No video for this pass — see the bead photo" : "No camera video for this pass — signals-only replay";
+  renderStageEmpty(media);
   if (src) {
     if (vMain.getAttribute("src") !== src) { vMain.src = src; vMain.load(); }
     S.pendingSeek = null;
@@ -910,7 +939,7 @@ function cardChart(c) {
 }
 function cardVerdict(c) {
   const v = (c.verdict || "review").toLowerCase();
-  const thumb = c.video_url ? h("div", { class: "vthumb" }, h("video", { src: c.video_url, muted: true, autoplay: true, loop: true, playsinline: true }))
+  const thumb = c.video_url ? h("div", { class: "vthumb" }, mediaEl(c.video_url))
     : c.image_url ? h("div", { class: "vthumb", title: "Bead photo assessed", onclick: () => selectPass(c.sequence_name, null, "photo") }, h("img", { src: c.image_url, alt: "bead photo" })) : null;
   const ndtTxt = c.ndt_indications ? (Object.keys(c.ndt_indications).length ? "NDT: " + Object.entries(c.ndt_indications).map(([k, v]) => `${prettyDef(k)} ×${v}`).join(", ") : "NDT clear") : null;
   const defects = h("div", { class: "defects" }, (c.defects || []).map((d) => h("div", { class: "drow" },
@@ -953,15 +982,15 @@ function mediaBlock(res) {
   const leftCap = res.kind === "sim2real" ? `${isReal() ? "CONTROL" : "SIMULATOR"} · ${(res.control_kind || "edge").toUpperCase()}` : "ORIGINAL";
   const rightCap = res.kind === "sim2real" ? "COSMOS 3 TRANSFER" : `WHAT-IF · ${(res.label || "").toUpperCase()}`;
   const vids = [];
-  const mk = (src, cap) => h("figure", {}, h("video", { src, muted: true, autoplay: true, loop: true, playsinline: true, controls: false }), h("figcaption", {}, cap));
+  const mk = (src, cap) => h("figure", {}, mediaEl(src, { cls: "srcimg" }), h("figcaption", {}, cap));
   if (left) vids.push(mk(left, leftCap));
   else if (res.source_image_url) vids.push(h("figure", {}, h("img", { src: res.source_image_url, alt: "source photo", class: "srcimg" }), h("figcaption", {}, "SOURCE · BEAD PHOTO")));
   vids.push(mk(res.video_url, rightCap));
   const wrap = h("div", { class: vids.length > 1 ? "pair" : "single" }, vids);
   if (vids.length > 1) { // keep the two loops in lock-step
     const [a, b] = wrap.querySelectorAll("video");
-    b.addEventListener("play", () => { a.currentTime = b.currentTime; a.play(); });
-    b.addEventListener("seeked", () => { a.currentTime = b.currentTime; });
+    if (a && b) b.addEventListener("play", () => { a.currentTime = b.currentTime; a.play(); });
+    if (a && b) b.addEventListener("seeked", () => { a.currentTime = b.currentTime; });
   }
   return wrap;
 }
@@ -1022,7 +1051,7 @@ function cardPhoto(c) {
 function cardClips(c) {
   return h("div", { class: "card" }, h("div", { class: "card-h" }, c.title),
     h("div", { class: "clips" }, c.rows.map((r) => h("div", { class: "clip", onclick: () => selectPass(r.sequence, r.t0_s), style: { cursor: "pointer" } },
-      r.video_url ? h("video", { src: r.video_url, muted: true, autoplay: true, loop: true, playsinline: true }) : null,
+      r.video_url ? mediaEl(r.video_url) : null,
       h("div", { class: "c" }, h("b", {}, r.clip_id), (r.caption || "").slice(0, 110))))));
 }
 
@@ -1075,7 +1104,7 @@ function previewClip(r, tr) {
   try { prompt = JSON.stringify(typeof prompt === "string" ? JSON.parse(prompt) : prompt, null, 2); } catch { /* raw text */ }
   const p = $("#dsPreview");
   p.innerHTML = "";
-  p.append(r.video_url ? h("video", { src: r.video_url, controls: true, autoplay: true, muted: true, loop: true }) : h("div", { class: "placeholder" }, "No clip video"),
+  p.append(r.video_url ? mediaEl(r.video_url, { controls: true, cls: "clip-photo" }) : h("div", { class: "placeholder" }, "No clip video"),
     h("div", { style: { margin: "8px 0", display: "flex", gap: "6px", flexWrap: "wrap" } }, h("b", { style: { fontFamily: "var(--mono)" } }, r.clip_id),
       h("span", { class: `badge ${r.kept ? "ok" : "neutral"}` }, r.kept ? "kept" : `rejected · ${r.reject_reason || ""}`),
       h("span", { class: "badge neutral" }, r.caption_model || "caption")),
@@ -1385,7 +1414,8 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#credit
     $('#genKind [data-v="sim2real"]').textContent = "Transfer";
   }
   const indic = (p) => p.rt_result === "indications" || p.rt_result === "reject";
-  const first = (isReal() && (S.passes.find((p) => p.sequence_name === "PP5_B02_SAW")
+  // open on something to watch: a real weld with process-camera video (the PP5 porosity story is demo prompt 2)
+  const first = (isReal() && (bestVideoPass() || S.passes.find((p) => p.sequence_name === "PP5_B02_SAW")
       || [...S.passes].filter((p) => !p.synthetic && indic(p)).sort((a, b) => Object.values(b.defect_counts || {}).reduce((x, y) => x + y, 0) - Object.values(a.defect_counts || {}).reduce((x, y) => x + y, 0))[0]))
     || S.passes.find((p) => p.sequence_name === "SP-1043_J07_P3_FCAW")
     || S.passes.find((p) => p.has_defect && p.rt_result === "reject") || S.passes[0];
