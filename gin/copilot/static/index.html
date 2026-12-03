@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gin Copilot · GinWorld</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='13' r='6' fill='%23f3efe6'/%3E%3Ccircle cx='20' cy='11' r='6' fill='%23f3efe6'/%3E%3Ccircle cx='17' cy='19' r='6' fill='%23e8e1d2'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+      <path d="M20 37c0-8 0-14 0-17" stroke="#6b7a52" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      <path d="M20 22c-6 0-10-3-11-7M20 22c6 0 10-3 11-7" stroke="#8a6b46" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <circle cx="13" cy="14" r="7" fill="#f3efe6"/><circle cx="27" cy="14" r="7" fill="#f3efe6"/><circle cx="20" cy="9" r="7.5" fill="#fbf8f2"/>
+      <circle cx="20" cy="17" r="6" fill="#e8e1d2"/>
+    </svg>
+    <div><div class="brand-name">GinWorld <span>Gin Copilot</span></div>
+      <div class="brand-sub">Physical AI for cotton ginning · real public data · <b>internal demo</b></div></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="flow" role="tab">How it works</button>
+    <button class="tab-btn" data-tab="camera" role="tab">Gin camera</button>
+    <button class="tab-btn" data-tab="videos" role="tab">Videos</button>
+    <button class="tab-btn" data-tab="trials" role="tab">Gin trials</button>
+    <button class="tab-btn" data-tab="chat" role="tab">Chat</button>
+  </nav>
+  <div class="mode-wrap">
+    <button class="credits-btn" id="creditsBtn" title="Datasets, authors and licences">
+      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>Data &amp; credits</button>
+    <div class="llm-badge" id="llmBadge" title="Chat backend">—</div>
+  </div>
+</header>
+<div class="pipeline" id="pipeline" aria-label="Pipeline status"></div>
+
+<main>
+  <!-- ======================================================= HOW IT WORKS -->
+  <section class="tab-pane active" id="tab-flow">
+    <div class="scroll" id="flow"><div class="placeholder">Loading…</div></div>
+  </section>
+
+  <!-- ======================================================= GIN CAMERA -->
+  <section class="tab-pane" id="tab-camera">
+    <aside class="panel side">
+      <div class="panel-head"><h2>Gin-stream camera</h2><span class="sub">USDA-ARS · CC BY 4.0</span></div>
+      <div class="side-body">
+        <div class="kpis" id="camKpis"></div>
+        <h3>Class</h3>
+        <div class="seg full col" id="camCls"></div>
+        <h3>Filter on</h3>
+        <div class="seg full" id="camLabel">
+          <button data-v="hand" class="on" title="Hand label (ground truth)">Hand label</button>
+          <button data-v="usda" title="The USDA authors' own model (PRED_CLASS)">USDA model</button>
+          <button data-v="cosmos" title="Cosmos 3 Reasoner classification">Cosmos 3</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="camDisagree"><span></span><span class="tl">Only frames where the model disagrees with the hand label</span></label>
+        <h3>Day</h3>
+        <div class="days" id="camDays"></div>
+      </div>
+    </aside>
+    <section class="panel main">
+      <div class="panel-head"><h2>Frames</h2><span class="sub" id="camCount"></span></div>
+      <div class="frame-grid" id="camGrid"></div>
+    </section>
+    <aside class="panel eval">
+      <div class="panel-head"><h2>Cosmos 3 vs hand labels</h2><span class="sub">cache/gin/eval.json</span></div>
+      <div class="side-body" id="camEval"><div class="placeholder">Loading…</div></div>
+    </aside>
+  </section>
+
+  <!-- ======================================================= VIDEOS -->
+  <section class="tab-pane" id="tab-videos">
+    <aside class="panel side">
+      <div class="panel-head"><h2>Video records</h2><span class="sub" id="vidCount"></span></div>
+      <div class="vid-list" id="vidList"></div>
+    </aside>
+    <section class="panel main">
+      <div class="scroll pad" id="vidDetail"><div class="placeholder">Loading…</div></div>
+    </section>
+  </section>
+
+  <!-- ======================================================= GIN TRIALS -->
+  <section class="tab-pane" id="tab-trials">
+    <section class="panel" id="lintPanel">
+      <div class="panel-head"><h2>Lint-cleaner test lots</h2><span class="sub" id="lintSub">USDA-ARS · CC0</span></div>
+      <div class="toolbar">
+        <div class="seg" id="lintMetric"></div>
+        <div class="seg" id="lintBy">
+          <button data-v="setup" class="on">By setup</button><button data-v="cultivar">By cultivar</button><button data-v="site">By site</button>
+        </div>
+      </div>
+      <div class="scroll pad" id="lintBody"></div>
+    </section>
+    <section class="panel" id="plasticPanel">
+      <div class="panel-head"><h2>Plastic-removal runs</h2><span class="sub" id="plasticSub">USDA-ARS · public domain</span></div>
+      <div class="toolbar">
+        <div class="seg" id="plasticBy">
+          <button data-v="machine" class="on">Machine × size</button><button data-v="treatment">GLCC airflow × size</button>
+        </div>
+        <select id="plasticType" aria-label="Plastic type"><option value="">All plastic types</option></select>
+      </div>
+      <div class="scroll pad" id="plasticBody"></div>
+    </section>
+  </section>
+
+  <!-- ======================================================= CHAT -->
+  <section class="tab-pane" id="tab-chat">
+    <section class="panel chat">
+      <div class="panel-head">
+        <h2>Gin Copilot</h2><span class="sub" id="chatSub">tools over Mosaico records, the Curator manifest and the Cosmos 3 cache</span>
+        <button class="icon-btn small" id="chatReset" title="New conversation"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></button>
+      </div>
+      <div class="messages" id="messages"></div>
+      <form class="composer" id="composer">
+        <textarea id="chatInput" rows="1" placeholder="Ask about the gin camera, the trials, the films…"></textarea>
+        <button class="send" type="submit" title="Send"><svg viewBox="0 0 24 24"><path d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
+      </form>
+    </section>
+    <aside class="panel side">
+      <div class="panel-head"><h2>Demo prompts</h2><span class="sub">each answered from the data</span></div>
+      <div class="sugg-list" id="suggest"></div>
+    </aside>
+  </section>
+</main>
+
+<div class="modal hidden" id="creditsModal" role="dialog" aria-modal="true" aria-labelledby="creditsTitle">
+  <div class="modal-card">
+    <div class="modal-h"><h2 id="creditsTitle">Data sources &amp; credits</h2>
+      <button class="icon-btn small" id="creditsClose" title="Close (Esc)">✕</button></div>
+    <div class="modal-b" id="creditsBody"><div class="placeholder">Loading…</div></div>
+  </div>
+</div>
+<div class="lightbox hidden" id="lightbox"><img id="lbImg" alt=""><div class="lb-cap" id="lbCap"></div></div>
+<div class="tip hidden" id="tip"></div>
+
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

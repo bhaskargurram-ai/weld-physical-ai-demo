@@ -14,6 +14,8 @@ Usage:
   python runpod/download.py demo            # + everything the local copilot needs (Cosmos results cache,
                                             #   curated clips, simulated passes) -> ./data, then run
                                             #   COPILOT_LLM=scripted uvicorn copilot.app:app --port 7860
+  python runpod/download.py gin             # GinWorld (DEMO=gin): gin/data/{generated,curated,cache}, then
+                                            #   python scripts/run_gin_copilot.py
   python runpod/download.py all             # the whole data/ folder (generated, export, curated, cache)
   python runpod/download.py ls [PREFIX]     # list what is on the volume
 Options: --dest DIR (default: repo root), --dry-run
@@ -44,6 +46,14 @@ PRESETS: dict[str, list[tuple[str, str]]] = {
         (f"{REMOTE_REPO}/data/cache/", "data/cache/"),                    # simulator run (DATA_SOURCE=sim), if any
         (f"{REMOTE_REPO}/data/curated/", "data/curated/"),
         (f"{REMOTE_REPO}/data/generated/", "data/generated/"),
+    ],
+    # GinWorld (DEMO=gin, docs/GIN.md): everything the gin copilot reads; raw/ downloads are skipped
+    "gin": [
+        ("results/", "runpod_results/"),
+        ("logs/", "runpod_results/logs/"),
+        (f"{REMOTE_REPO}/gin/data/generated/", "gin/data/generated/"),   # records: camera days, lots, runs, videos
+        (f"{REMOTE_REPO}/gin/data/curated/", "gin/data/curated/"),       # curated clips/frames, captions, manifest
+        (f"{REMOTE_REPO}/gin/data/cache/", "gin/data/cache/"),           # Cosmos 3 verdicts, eval, what-if videos
     ],
     "all": [
         ("results/", "runpod_results/"),
@@ -211,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {key}  ({err})")
         if len(failed) > 15:
             print(f"  ... and {len(failed) - 15} more")
+    if args.what == "gin" and not args.dry_run:
+        print("\nRun the Gin Copilot locally on the GPU results (no GPU needed):\n  python scripts/run_gin_copilot.py")
     if args.what in ("demo", "all") and not args.dry_run:
         print("\nRun the copilot locally on the GPU results (no GPU needed, Cosmos outputs come from data/cache):\n"
               "  COSMOS_BACKEND=replay MOSAICO_OFFLINE=1 COPILOT_LLM=scripted uvicorn copilot.app:app --port 7860\n"
