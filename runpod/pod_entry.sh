@@ -37,6 +37,12 @@ if [[ "$DATA_SOURCE" == sim ]]; then
 else
   export DATA_DIR="${DATA_DIR:-${REPO_DIR}/data/real}"
 fi
+# DEMO=weld (default) | gin (GinWorld, docs/GIN.md: cotton ginning on real USDA data)
+export DEMO="${DEMO:-weld}"
+if [[ "$DEMO" == gin ]]; then
+  export GIN_DATA_DIR="${GIN_DATA_DIR:-${REPO_DIR}/gin/data}"
+  export COPILOT_APP="${COPILOT_APP:-gin.copilot.app:app}"
+fi
 
 say() { printf 'WELDWORLD %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
@@ -90,7 +96,7 @@ stage() {  # stage NAME CMD... ; records failures but keeps going where it makes
   return $rc
 }
 
-say "START run=${RUN_ID} mode=${RUN_MODE} pod=${RUNPOD_POD_ID:-local} commit=$(git rev-parse --short HEAD 2>/dev/null)"
+say "START run=${RUN_ID} demo=${DEMO} mode=${RUN_MODE} pod=${RUNPOD_POD_ID:-local} commit=$(git rev-parse --short HEAD 2>/dev/null)"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null | sed 's/^/WELDWORLD gpu /'
 
 # ---------------------------------------------------------------- 1. install (idempotent, cached on the volume)
@@ -111,6 +117,40 @@ fi
 # ---------------------------------------------------------------- 2. data services
 stage infra bash runpod/start_all.sh infra || shutdown_pod infra-failed 11
 
+# ---------------------------------------------------------------- 3-5 (DEMO=gin). fetch -> Mosaico -> export -> curate -> Cosmos 3
+run_gin() {
+  say "demo=gin data=${GIN_DATA_DIR} curate=${CURATE_BACKEND} fetch_images=${GIN_FETCH_IMAGES:-all} export_images=${GIN_EXPORT_IMAGES:-400}"
+  stage pipeline "$PY" -m gin.run_pipeline --backend "$CURATE_BACKEND" --skip cosmos --keep-going
+  if [[ ! -s "${GIN_DATA_DIR}/curated/manifest.jsonl" && "$CURATE_BACKEND" != lite ]]; then
+    say "curation with ${CURATE_BACKEND} produced no manifest -> retrying with lite"
+    stage curate-lite "$PY" -m gin.run_pipeline --only curate --backend lite \
+      && STATUS=0 && say "recovered: curated with lite (see the Cosmos Curator error above)"
+  fi
+  if stage models bash runpod/start_all.sh models --wait; then
+    stage warm-cache "$PY" -m gin.run_pipeline --only cosmos
+  else
+    say "Cosmos 3 servers did not come up -> copilot will use nim/replay"
+  fi
+  if grep -q '"heuristic-fallback"' "${GIN_DATA_DIR}/cache/gin/warm_report.json" 2>/dev/null; then
+    say "some Cosmos 3 results are placeholders - last lines of the model server logs:"
+    for svc in generator reasoner; do
+      tail -n 25 "${WS}/logs/${svc}.log" 2>/dev/null | sed "s/^/WELDWORLD ${svc}.log | /"
+    done
+  fi
+  {
+    cp -f "${GIN_DATA_DIR}/curated/dataset_card.md" "${GIN_DATA_DIR}/curated/manifest.jsonl" "$RESULTS/" 2>/dev/null
+    cp -f "${GIN_DATA_DIR}"/cache/gin/*.json "${GIN_DATA_DIR}/raw/fetch_report.json" "$RESULTS/" 2>/dev/null
+    cp -f "${GIN_DATA_DIR}/curated/curator_skipped_stages.json" "$RESULTS/" 2>/dev/null
+    cp -f "$LOG" "$RESULTS/run.log" 2>/dev/null
+    cp -f "${WS}/logs/reasoner.log" "${WS}/logs/generator.log" "$RESULTS/" 2>/dev/null
+    tar -czf "${WS}/results/${RUN_ID}.tar.gz" -C "${WS}/results" "$RUN_ID" 2>/dev/null
+  } || true
+  say "results=${RESULTS} (tarball ${WS}/results/${RUN_ID}.tar.gz on the volume)"
+  [[ -f "${GIN_DATA_DIR}/cache/gin/eval.json" ]] && head -c 1500 "${GIN_DATA_DIR}/cache/gin/eval.json" | sed 's/^/WELDWORLD eval | /'
+  return 0
+}
+
+run_weld() {
 # ---------------------------------------------------------------- 3. collect -> Mosaico -> export -> curate
 say "data source=${DATA_SOURCE} sources=${REAL_SOURCES} aimen_coupons=${AIMEN_COUPONS:-all} bam_wids=${BAM_WIDS} dir=${DATA_DIR}"
 stage pipeline "$PY" scripts/run_pipeline.py --data-source "$DATA_SOURCE" --data-dir "$DATA_DIR" \
@@ -148,6 +188,11 @@ fi
 } || true
 say "results=${RESULTS} (tarball ${WS}/results/${RUN_ID}.tar.gz on the volume)"
 [[ -f "${DATA_DIR}/curated/dataset_card.md" ]] && sed -n '1,25p' "${DATA_DIR}/curated/dataset_card.md" | sed 's/^/WELDWORLD card | /'
+
+  return 0
+}
+
+if [[ "$DEMO" == gin ]]; then run_gin; else run_weld; fi
 
 # ---------------------------------------------------------------- 6. serve (optional) then shut down
 if [[ "$RUN_MODE" == serve ]]; then

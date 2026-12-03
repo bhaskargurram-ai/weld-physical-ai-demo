@@ -1,0 +1,13 @@
+Test Data for evaluating the plastic contamination extraction performance of an off-the-shelf machine (GLCC) to that of typical seed cotton cleaners (SM & CC) used in U.S. cotton ginning facilities.
+TestRun		= test run number
+Treatment 	= treatment combination of Machine & Airflow
+Machine 	= machine tested during test run: GLCC - off-the-shelf machine for evaluation; SM - typical cotton gin stick machine; CC - typical cotton gin 6-cylinder inclined cleaner
+Airflow 	= airflow settings for GLCC: 10,300, 14,000, and 17,800 cubic ft/min
+Rep 		= replication of the Treatment
+Plastic 	= type of plastic pieces added to test cotton processed in machines: shopping bag - typcially plastic shopping bag material; 1-ply non-tacky - inner layer of cotton round module wrap; multi-ply - all 3-layers of cotton round module wrap
+Size 		= size of plastic pieces added to test cotton processed in machines: 2x2 - 2 inch by 2 inch sqaures; 4x12 - 4 inch by 12 inch rectangles; 2x48 or whole bag - 2 inch by 48 inch for round module wrap or whole shopping bags
+% Removed 	= percentage of plastic pieces (for Plastic & Size) removed during TestRun
+Trash Removed 	= amount of non-cotton material (leaves, sticks, soil, etc.) removed by machines, lb/bale equivalent
+Seed Cotton Removed = amount of seed cotton removed with the plastic pieces by the machine, lb/bale equivalent
+Ginning Rate 	= processing rate of machines, lb per ft of machine width per hr equivalent
+Cotton MCwb 	= moisture content of test cotton, % wet basis

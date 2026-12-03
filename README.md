@@ -166,6 +166,37 @@ The 15-minute talk track, with clicks, chat prompts, "wow" moments, Q&A, a fallb
 | ![Sim to real](docs/img/sim2real.png) | ![Mosaico query](docs/img/mosaico_query.png) |
 | *Sim→real with Cosmos 3 Transfer* | *Query by physics in Mosaico* |
 
+## GinWorld: the same pipeline for cotton ginning (internal demo)
+
+`gin/` runs the same chain on real public cotton-ginning data: **real data → Mosaico → NVIDIA Cosmos Curator →
+NVIDIA Cosmos 3 → Gin Copilot**. The data contract and every source are in **[docs/GIN.md](docs/GIN.md)**.
+
+| Data | What it is | Licence |
+|---|---|---|
+| USDA-ARS gin-camera images | 6,301 hand-labelled frames from plastic-detection cameras over the seed-cotton stream at commercial gins (2022–23) | CC BY 4.0 |
+| USDA-ARS lint-cleaner trials | 84 gin test lots: settings, moisture, trash, HVI/AFIS fiber quality | CC0 |
+| USDA-ARS plastic-removal trials | 135 runs of 3 cleaning machines vs plastic type and size | US public domain |
+| USDA film, 1919 | "Cotton Ginning and Marketing": gin saws, lint, baling | public domain |
+| USDA NRCS, 2020 | 1080p clips of module builders at a Texas cotton harvest | public domain |
+| Hoefler film, 1948 | "Cotton Picking and Ginning" | CC BY-NC-ND: **internal use only** |
+
+On Runpod, set `DEMO=gin` in `.env` (everything else is the same as the welding demo):
+
+```bash
+python runpod/launch.py --mode serve
+```
+
+Laptop rehearsal without a GPU, then the copilot:
+
+```bash
+python -m gin.run_pipeline --offline --backend lite --fetch-images 120
+```
+```bash
+python scripts/run_gin_copilot.py
+```
+
+After a GPU run, `python runpod/download.py gin` pulls the results for the laptop copilot.
+
 ---
 
 ## Repository layout
@@ -182,6 +213,7 @@ The 15-minute talk track, with clicks, chat prompts, "wow" moments, Q&A, a fallb
 | `scripts/run_pipeline.py` | end-to-end runner: collect → ingest → export → curate → warm-cache, with timing and offline/replay flags |
 | `configs/demo.env.example` | every configuration variable, documented |
 | `docs/` | `PLAN.md`, `ARCHITECTURE.md`, `DEMO_SCRIPT.md`, `research/` notes |
+| `gin/` | GinWorld (cotton ginning): `fetch`, `mosaico/` (ontology, ingest, query, export), `curate`, `cosmos`, `copilot/`, `run_pipeline` |
 
 ## Licenses and third-party components
 

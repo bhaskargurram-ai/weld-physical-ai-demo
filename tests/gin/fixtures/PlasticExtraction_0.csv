@@ -1,0 +1,136 @@
+TestRun,Treatment,Machine,Airflow,Rep,Plastic,Size,% Removed,Trash Removed (lb/bale),Seed Cotton Removed (lb/bale),Ginning Rate (lb/hr-ft),Cotton MCwb (%)
+1,GLCC Low,GLCC,Low,1,Shopping Bag,2X2,5,29.16,2.565,2605.2,5.477
+2,SM,SM,.,1,Shopping Bag,2X2,50,33.04125,0,3009.4,5.178
+3,GLCC High,GLCC,High,1,Shopping Bag,2X2,65,29.9025,76.41,2566.8,5.3635
+4,GLCC Med,GLCC,Med,1,Shopping Bag,2X2,60,34.695,24.57,2458.4,5.295
+5,CC,CC,.,1,Shopping Bag,2X2,10,41.20875,0,2493.5,5.3125
+6,SM,SM,.,2,Shopping Bag,2X2,35,25.059375,0,2511.4,5.8635
+7,GLCC Med,GLCC,Med,2,Shopping Bag,2X2,65,31.185,22.7475,2451.5,6.0955
+8,GLCC High,GLCC,High,2,Shopping Bag,2X2,85,29.6325,72.63,2495.6,5.877
+9,GLCC Low,GLCC,Low,2,Shopping Bag,2X2,20,31.2525,3.8475,2296.7,5.797
+10,CC,CC,.,2,Shopping Bag,2X2,0,30.256875,0,2566.8,5.7495
+11,GLCC Med,GLCC,Med,3,Shopping Bag,2X2,45,34.2225,23.085,2600.5,5.5895
+12,GLCC Low,GLCC,Low,3,Shopping Bag,2X2,15,34.02,2.6325,2391,5.715
+13,SM,SM,.,3,Shopping Bag,2X2,25,31.2778125,0,2458.4,5.5675
+14,GLCC High,GLCC,High,3,Shopping Bag,2X2,90,27.54,75.735,2525.3,5.55
+15,CC,CC,.,3,Shopping Bag,2X2,0,35.26875,0,2656.7,5.4055
+1,GLCC Low,GLCC,Low,1,1-Ply non-tacky,2X2,15,.,.,.,.
+2,SM,SM,.,1,1-Ply non-tacky,2X2,45,.,.,.,.
+3,GLCC High,GLCC,High,1,1-Ply non-tacky,2X2,65,.,.,.,.
+4,GLCC Med,GLCC,Med,1,1-Ply non-tacky,2X2,40,.,.,.,.
+5,CC,CC,.,1,1-Ply non-tacky,2X2,0,.,.,.,.
+6,SM,SM,.,2,1-Ply non-tacky,2X2,45,.,.,.,.
+7,GLCC Med,GLCC,Med,2,1-Ply non-tacky,2X2,45,.,.,.,.
+8,GLCC High,GLCC,High,2,1-Ply non-tacky,2X2,80,.,.,.,.
+9,GLCC Low,GLCC,Low,2,1-Ply non-tacky,2X2,0,.,.,.,.
+10,CC,CC,.,2,1-Ply non-tacky,2X2,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,1-Ply non-tacky,2X2,75,.,.,.,.
+12,GLCC Low,GLCC,Low,3,1-Ply non-tacky,2X2,20,.,.,.,.
+13,SM,SM,.,3,1-Ply non-tacky,2X2,25,.,.,.,.
+14,GLCC High,GLCC,High,3,1-Ply non-tacky,2X2,30,.,.,.,.
+15,CC,CC,.,3,1-Ply non-tacky,2X2,10,.,.,.,.
+1,GLCC Low,GLCC,Low,1,Multi-ply,2X2,10,.,.,.,.
+2,SM,SM,.,1,Multi-ply,2X2,50,.,.,.,.
+3,GLCC High,GLCC,High,1,Multi-ply,2X2,20,.,.,.,.
+4,GLCC Med,GLCC,Med,1,Multi-ply,2X2,10,.,.,.,.
+5,CC,CC,.,1,Multi-ply,2X2,5,.,.,.,.
+6,SM,SM,.,2,Multi-ply,2X2,40,.,.,.,.
+7,GLCC Med,GLCC,Med,2,Multi-ply,2X2,5,.,.,.,.
+8,GLCC High,GLCC,High,2,Multi-ply,2X2,35,.,.,.,.
+9,GLCC Low,GLCC,Low,2,Multi-ply,2X2,0,.,.,.,.
+10,CC,CC,.,2,Multi-ply,2X2,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,Multi-ply,2X2,10,.,.,.,.
+12,GLCC Low,GLCC,Low,3,Multi-ply,2X2,0,.,.,.,.
+13,SM,SM,.,3,Multi-ply,2X2,25,.,.,.,.
+14,GLCC High,GLCC,High,3,Multi-ply,2X2,30,.,.,.,.
+15,CC,CC,.,3,Multi-ply,2X2,15,.,.,.,.
+1,GLCC Low,GLCC,Low,1,Shopping Bag,4X12,30,.,.,.,.
+2,SM,SM,.,1,Shopping Bag,4X12,0,.,.,.,.
+3,GLCC High,GLCC,High,1,Shopping Bag,4X12,75,.,.,.,.
+4,GLCC Med,GLCC,Med,1,Shopping Bag,4X12,50,.,.,.,.
+5,CC,CC,.,1,Shopping Bag,4X12,0,.,.,.,.
+6,SM,SM,.,2,Shopping Bag,4X12,0,.,.,.,.
+7,GLCC Med,GLCC,Med,2,Shopping Bag,4X12,50,.,.,.,.
+8,GLCC High,GLCC,High,2,Shopping Bag,4X12,80,.,.,.,.
+9,GLCC Low,GLCC,Low,2,Shopping Bag,4X12,45,.,.,.,.
+10,CC,CC,.,2,Shopping Bag,4X12,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,Shopping Bag,4X12,65,.,.,.,.
+12,GLCC Low,GLCC,Low,3,Shopping Bag,4X12,15,.,.,.,.
+13,SM,SM,.,3,Shopping Bag,4X12,0,.,.,.,.
+14,GLCC High,GLCC,High,3,Shopping Bag,4X12,50,.,.,.,.
+15,CC,CC,.,3,Shopping Bag,4X12,0,.,.,.,.
+1,GLCC Low,GLCC,Low,1,1-Ply non-tacky,4X12,15,.,.,.,.
+2,SM,SM,.,1,1-Ply non-tacky,4X12,5,.,.,.,.
+3,GLCC High,GLCC,High,1,1-Ply non-tacky,4X12,70,.,.,.,.
+4,GLCC Med,GLCC,Med,1,1-Ply non-tacky,4X12,30,.,.,.,.
+5,CC,CC,.,1,1-Ply non-tacky,4X12,15,.,.,.,.
+6,SM,SM,.,2,1-Ply non-tacky,4X12,0,.,.,.,.
+7,GLCC Med,GLCC,Med,2,1-Ply non-tacky,4X12,25,.,.,.,.
+8,GLCC High,GLCC,High,2,1-Ply non-tacky,4X12,50,.,.,.,.
+9,GLCC Low,GLCC,Low,2,1-Ply non-tacky,4X12,10,.,.,.,.
+10,CC,CC,.,2,1-Ply non-tacky,4X12,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,1-Ply non-tacky,4X12,35,.,.,.,.
+12,GLCC Low,GLCC,Low,3,1-Ply non-tacky,4X12,15,.,.,.,.
+13,SM,SM,.,3,1-Ply non-tacky,4X12,0,.,.,.,.
+14,GLCC High,GLCC,High,3,1-Ply non-tacky,4X12,35,.,.,.,.
+15,CC,CC,.,3,1-Ply non-tacky,4X12,0,.,.,.,.
+1,GLCC Low,GLCC,Low,1,Multi-ply,4X12,0,.,.,.,.
+2,SM,SM,.,1,Multi-ply,4X12,0,.,.,.,.
+3,GLCC High,GLCC,High,1,Multi-ply,4X12,15,.,.,.,.
+4,GLCC Med,GLCC,Med,1,Multi-ply,4X12,5,.,.,.,.
+5,CC,CC,.,1,Multi-ply,4X12,0,.,.,.,.
+6,SM,SM,.,2,Multi-ply,4X12,5,.,.,.,.
+7,GLCC Med,GLCC,Med,2,Multi-ply,4X12,15,.,.,.,.
+8,GLCC High,GLCC,High,2,Multi-ply,4X12,30,.,.,.,.
+9,GLCC Low,GLCC,Low,2,Multi-ply,4X12,5,.,.,.,.
+10,CC,CC,.,2,Multi-ply,4X12,5,.,.,.,.
+11,GLCC Med,GLCC,Med,3,Multi-ply,4X12,15,.,.,.,.
+12,GLCC Low,GLCC,Low,3,Multi-ply,4X12,1.667,.,.,.,.
+13,SM,SM,.,3,Multi-ply,4X12,0,.,.,.,.
+14,GLCC High,GLCC,High,3,Multi-ply,4X12,25,.,.,.,.
+15,CC,CC,.,3,Multi-ply,4X12,0,.,.,.,.
+1,GLCC Low,GLCC,Low,1,Shopping Bag,2x48 or Bag,0,.,.,.,.
+2,SM,SM,.,1,Shopping Bag,2x48 or Bag,0,.,.,.,.
+3,GLCC High,GLCC,High,1,Shopping Bag,2x48 or Bag,60,.,.,.,.
+4,GLCC Med,GLCC,Med,1,Shopping Bag,2x48 or Bag,80,.,.,.,.
+5,CC,CC,.,1,Shopping Bag,2x48 or Bag,0,.,.,.,.
+6,SM,SM,.,2,Shopping Bag,2x48 or Bag,0,.,.,.,.
+7,GLCC Med,GLCC,Med,2,Shopping Bag,2x48 or Bag,60,.,.,.,.
+8,GLCC High,GLCC,High,2,Shopping Bag,2x48 or Bag,40,.,.,.,.
+9,GLCC Low,GLCC,Low,2,Shopping Bag,2x48 or Bag,40,.,.,.,.
+10,CC,CC,.,2,Shopping Bag,2x48 or Bag,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,Shopping Bag,2x48 or Bag,110,.,.,.,.
+12,GLCC Low,GLCC,Low,3,Shopping Bag,2x48 or Bag,40,.,.,.,.
+13,SM,SM,.,3,Shopping Bag,2x48 or Bag,0,.,.,.,.
+14,GLCC High,GLCC,High,3,Shopping Bag,2x48 or Bag,100,.,.,.,.
+15,CC,CC,.,3,Shopping Bag,2x48 or Bag,0,.,.,.,.
+1,GLCC Low,GLCC,Low,1,1-Ply non-tacky,2x48 or Bag,40,.,.,.,.
+2,SM,SM,.,1,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+3,GLCC High,GLCC,High,1,1-Ply non-tacky,2x48 or Bag,40,.,.,.,.
+4,GLCC Med,GLCC,Med,1,1-Ply non-tacky,2x48 or Bag,20,.,.,.,.
+5,CC,CC,.,1,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+6,SM,SM,.,2,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+7,GLCC Med,GLCC,Med,2,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+8,GLCC High,GLCC,High,2,1-Ply non-tacky,2x48 or Bag,20,.,.,.,.
+9,GLCC Low,GLCC,Low,2,1-Ply non-tacky,2x48 or Bag,40,.,.,.,.
+10,CC,CC,.,2,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,1-Ply non-tacky,2x48 or Bag,20,.,.,.,.
+12,GLCC Low,GLCC,Low,3,1-Ply non-tacky,2x48 or Bag,40,.,.,.,.
+13,SM,SM,.,3,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+14,GLCC High,GLCC,High,3,1-Ply non-tacky,2x48 or Bag,20,.,.,.,.
+15,CC,CC,.,3,1-Ply non-tacky,2x48 or Bag,0,.,.,.,.
+1,GLCC Low,GLCC,Low,1,Multi-ply,2x48 or Bag,0,.,.,.,.
+2,SM,SM,.,1,Multi-ply,2x48 or Bag,0,.,.,.,.
+3,GLCC High,GLCC,High,1,Multi-ply,2x48 or Bag,40,.,.,.,.
+4,GLCC Med,GLCC,Med,1,Multi-ply,2x48 or Bag,0,.,.,.,.
+5,CC,CC,.,1,Multi-ply,2x48 or Bag,0,.,.,.,.
+6,SM,SM,.,2,Multi-ply,2x48 or Bag,0,.,.,.,.
+7,GLCC Med,GLCC,Med,2,Multi-ply,2x48 or Bag,20,.,.,.,.
+8,GLCC High,GLCC,High,2,Multi-ply,2x48 or Bag,40,.,.,.,.
+9,GLCC Low,GLCC,Low,2,Multi-ply,2x48 or Bag,0,.,.,.,.
+10,CC,CC,.,2,Multi-ply,2x48 or Bag,0,.,.,.,.
+11,GLCC Med,GLCC,Med,3,Multi-ply,2x48 or Bag,0,.,.,.,.
+12,GLCC Low,GLCC,Low,3,Multi-ply,2x48 or Bag,6.667,.,.,.,.
+13,SM,SM,.,3,Multi-ply,2x48 or Bag,0,.,.,.,.
+14,GLCC High,GLCC,High,3,Multi-ply,2x48 or Bag,10,.,.,.,.
+15,CC,CC,.,3,Multi-ply,2x48 or Bag,0,.,.,.,.

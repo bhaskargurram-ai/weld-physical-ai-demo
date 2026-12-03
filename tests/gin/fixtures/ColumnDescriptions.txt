@@ -1,0 +1,121 @@
+Test data from comparison of cotton ginning lint cleaning machines that use different techniques to load ginned fiber onto the lint cleaner saw-cylinder.
+ 
+lot = test lot number of ginning test
+trt = treatment number of ginning test: 1 = Saw gin + Conventional saw-type lint cleaner in New Mexico; 2 = Experimental saw gin coupled to saw-type lint cleaner in NM; 3 = Roller gin + Conventional pin-type roller gin lint cleaner in NM; 4 = Experimental roller gin coupled to saw-type lint cleaner in NM; 5 = Micro-size saw gin + Conventional saw-type lint cleaner in Mississippi; 6 = Micro-size saw gin + Batt-less saw-type lint cleaner in MS; 7 = micro-sized saw gin + Direct-feed saw-type lint cleaner in GA
+rep = replicate number of treatment
+cultivar = cultivar of cotton used for test lot: DG3385 is Dyna-Gro 3385, FM1830 is FiberMax 1830, PHY444 is Phytogen 444, NG4545 is NexGen 4545
+date = day and month for test lot (day-Mon)
+time = time of day at start of test lot (hhmm – 24hr)
+roomtemp = ambient temperature in gin plant at start of test lot (degrees F)
+roomrh =  ambient relative humidity in gin plant at start of test lot (%)
+sclotwt = weight of seed cotton used for test lot (kg)
+sgdensit = saw gin seed roll density (value)
+sgload = saw gin motor load (% of full load)
+sgfrsped = saw gin feeder speed (% of full speed)
+ginspeed = saw gin saw or roller gin roller speed (rpm)
+rgrksped = roller gin rotary knife speed (rpm)
+rgrkpwr = roller gin rotary knife power (Watt)
+rgoutput = roller gin seed cotton feed output (%) 
+lcfrsped = conventional saw-type or pin-type lint cleaner feed roller speed (rpm)
+lcspeed = lint cleaner saw- or pin-cylinder speed (rpm)
+seedump = seed scale number of dumps per test lot, 10 lbs per dump
+gintime = ginning time of each test lot
+lintwt = weight of lint produced from test lot (kg)
+turnout = percentage of lint in seed cotton lot by weight, %
+ginrateb = ginning rate, bales per hour (218 kg or 480 lbs bale basis)
+waghull  = amount of hulls in seed cotton sample taken at the wagon (raw seed cotton from the field), %
+wagstick = amount of sticks in seed cotton sample taken at the wagon (raw seed cotton from the field), %
+wagmote = amount of motes (immature seed/fiber) in seed cotton sample taken at the wagon (raw seed cotton from the field), %
+wagfine = amount of fine trash in seed cotton sample taken at the wagon (raw seed cotton from the field), %
+wagtwist = amount of spindle twists in seed cotton sample taken at the wagon (raw seed cotton from the field), %
+wagtotal = total amount of foreign matter in seed cotton sample taken at the wagon (raw seed cotton from the field), %
+ovrhull = amount of hulls in seed cotton sample taken after seed-cotton cleaning and before ginning, %
+ovrstick = amount of sticks in seed cotton sample taken after seed-cotton cleaning and before ginning, %
+ovrmote = amount of motes (immature seed/fiber) in seed cotton sample taken after seed cotton cleaning and before ginning, %
+ovrfine = amount of fine trash in seed cotton sample taken after seed-cotton cleaning and before ginning, %
+ovrtwist = amount of spindle twists in seed cotton sample taken after seed cotton cleaning and before ginning, %
+ovrtotal  = total amount of foreign matter in seed cotton sample taken after seed-cotton cleaning and before ginning, %
+wagmois = moisture content of seed cotton in the wagon  (raw seed cotton from the field), % dry basis
+ovrmois = moisture content of seed cotton sample taken before ginning, % dry basis
+premois = moisture content of lint sample taken after ginning and lint cleaning, % dry basis
+wagsamwt = weight of seed cotton sample taken at the wagon (raw seed cotton from the field), lbs
+ovrsamwt = weight of seed cotton sample taken after seed-cotton cleaning and before ginning, lbs
+presamwt = weight of lint sample taken after ginning and lint cleaning, lbs
+sedsamwt = weight of seed sample taken after ginning, lbs
+gintrash = total weight of feeder, gin stand, lint cleaner wastes and separator and condenser wastes, g
+ta1lint = lint content measured with micro-dust and trash analyzer 3 (MDTA3), %
+ta1trsh = trash content measured with micro-dust and trash analyzer 3 (MDTA3), %
+ta1frag = fiber fragment content measured with micro-dust and trash analyzer 3 (MDTA3), %
+ta1dust = dust content measured with micro-dust and trash analyzer 3 (MDTA3), %
+
+*** High Volume Instrument (HVI) lint sample measurements after ginning and lint cleaning***
+staple = staple length, 1/32 in.
+micronaire = micronaire reading
+strength = strength of fiber, g/tex
+leaf = leaf grade 
+colorA = color grade of subsample A
+colorB = color grade of subsample B
+oldcolor = color A & color B converted to continuous variable and averaged
+rd = reflectance (whiteness), Rd
+plusb = yellowness, +b
+trash = trash area in sample image, % area
+length = upper half mean length, in.
+uniformity = length uniformity index, %
+
+*** High Volume Instrument lint sample measurements after ginning and before lint cleaning***
+stapleBC = staple length, 1/32 in.
+micronaireBC = micronaire reading
+strengthBC = strength of fiber, g/tex
+leafBC = leaf grade 
+color0A = color grade of subsample A
+color0B = color grade of subsample B
+oldcolorBC = color A & color B converted to continuous variable and averaged
+rdBC = reflectance (whiteness), Rd
+plusbBC = yellowness, +b
+trashBC = trash area in sample image, % area
+lengthBC = upper half mean length, in.
+uniformityBC = length uniformity index, %
+
+*** Advance Fiber Information System (AFIS) lint sample measurements after ginning and lint cleaning***
+nepsize = mean size of neps, microns
+Neps = number of neps, count per gram
+Lw = mean fiber length by weight basis, in.
+LwCV = coefficient of variation of fiber length by weight basis, %
+UQLw = upper quartile length (fiber length exceeded by only 25% of all fibers) by weight basis, in.
+SFCw = short (<0.5 in.) fiber content by weight basis, %
+Ln = mean fiber length by number basis, in.
+LnCV = coefficient of variation of fiber length by number basis, %
+SFCn = short (<0.5 in.) fiber content by number basis, %
+L5n = length of the longer 5% of all fibers by number basis, in.
+Tottrsh = total number of non-lint particles, count per gram
+Trshsiz = mean size of non-lint particles, micron
+Dust = number of dust-size (less than 500 microns) particles, count per gram
+Trsh = umber of trash-size (greater than 500 microns) particles, count per gram
+VFM = visible foreign matter by weight basis, %
+SCNsiz = mean size of seed coat neps, microns
+SCN = number of seed coat neps, count per gram
+Fine = mean fiber fineness, millitex
+IFC = immature fiber content, %
+Matrat = maturity ratio
+
+** Advance Fiber Information System (AFIS) lint sample measurements after ginning and before lint cleaning***
+nepsizeBC = mean size of neps, microns
+NepsBC = number of neps, count per gram
+LwBC = mean fiber length by weight basis, in.
+LwCVBC = coefficient of variation of fiber length by weight basis, %
+UQLwBC = upper quartile length (fiber length exceeded by only 25% of all fibers) by weight basis, in.
+SFCwBC = short (<0.5 in.) fiber content by weight basis, %
+LnBC = mean fiber length by number basis, in.
+LnCVBC = coefficient of variation of fiber length by number basis, %
+SFCnBC = short (<0.5 in.) fiber content by number basis, %
+L5nBC = length of the longer 5% of all fibers by number basis, in.
+TottrshBC = total number of non-lint particles, count per gram
+TrshsizBC = mean size of non-lint particles, micron
+DustBC = number of dust-size (less than 500 microns) particles, count per gram
+TrshBC = umber of trash-size (greater than 500 microns) particles, count per gram
+VFMBC = visible foreign matter by weight basis, %
+SCNsizBC = mean size of seed coat neps, microns
+SCNBC = number of seed coat neps, count per gram
+FineBC = mean fiber fineness, millitex
+IFCBC = immature fiber content, %
+MatratBC = maturity ratio

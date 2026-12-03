@@ -154,7 +154,8 @@ start_copilot() {
   # COSMOS_BACKEND=auto: probe the local vLLM servers, else nim, else replay (worldmodels/config.py)
   COSMOS_BACKEND="${COSMOS_BACKEND:-auto}" DATA_DIR="${DATA_DIR:-${REPO_DIR}/data}" \
   MOSAICO_HOST="${MOSAICO_HOST:-localhost}" MOSAICO_PORT="$MOSAICO_PORT" \
-    start_bg copilot "${VENV_DIR}/bin/uvicorn" copilot.app:app --host 0.0.0.0 --port "$COPILOT_PORT" \
+    GIN_DATA_DIR="${GIN_DATA_DIR:-${REPO_DIR}/gin/data}" \
+    start_bg copilot "${VENV_DIR}/bin/uvicorn" "${COPILOT_APP:-copilot.app:app}" --host 0.0.0.0 --port "$COPILOT_PORT" \
       --app-dir "$REPO_DIR" --proxy-headers --forwarded-allow-ips '*'
   wait_port "$COPILOT_PORT" 180 copilot || tail -n 20 "${LOG_DIR}/copilot.log" >&2
 }

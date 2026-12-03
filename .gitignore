@@ -14,3 +14,6 @@ data/*
 .runpod_state.json
 runpod_results/
 *.part
+
+# GinWorld data (downloaded / generated on the pod)
+gin/data/
