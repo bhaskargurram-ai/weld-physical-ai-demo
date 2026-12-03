@@ -22,7 +22,8 @@
 #   WITH_ANOMALYGEN=1    also download nvidia/Cosmos-AnomalyGen-Metal-Nano (defect LoRA)
 #   CURATOR_MODELS=transnetv2,qwen3_8_27b_fp8,cosmos_embed1_336p
 #   PYTHON_VERSION=3.12  MINIO_VERSION=latest  MINIO_IMAGE=cgr.dev/chainguard/minio:latest  MOSAICOD_IMAGE=ghcr.io/mosaico-labs/mosaicod:latest
-#   MOSAICO_REF=v0.7.0   git tag for the source-build fallback (default: latest release tag, matching PyPI mosaicolabs)
+#   MOSAICO_VERSION=v0.7.0  mosaicod release, image tag and source tag. MUST match the mosaicolabs SDK pinned in
+#                           requirements.txt: mosaicod 0.9.0 rejects SDK 0.7.0 requests ("body decode error")
 set -Eeuo pipefail
 
 # shellcheck source=runpod/lib.sh
@@ -46,7 +47,8 @@ done
 
 PYTHON_VERSION="${PYTHON_VERSION:-3.12}"
 MINIO_VERSION="${MINIO_VERSION:-latest}"
-MOSAICOD_IMAGE="${MOSAICOD_IMAGE:-ghcr.io/mosaico-labs/mosaicod:latest}"
+MOSAICO_VERSION="${MOSAICO_VERSION:-v0.7.0}"
+MOSAICOD_IMAGE="${MOSAICOD_IMAGE:-ghcr.io/mosaico-labs/mosaicod:${MOSAICO_VERSION}}"
 MOSAICO_GIT="${MOSAICO_GIT:-https://github.com/mosaico-labs/mosaico.git}"
 CURATOR_GIT="${CURATOR_GIT:-https://github.com/nvidia-cosmos/cosmos-curator.git}"
 CURATOR_MODELS="${CURATOR_MODELS:-transnetv2,qwen3_8_27b_fp8,cosmos_embed1_336p}"
@@ -280,7 +282,7 @@ EOF
 # ================================================================== 6. mosaicod
 mosaicod_from_release() {
   local tmp; tmp="$(mktemp -d)"
-  local base="https://github.com/mosaico-labs/mosaico/releases/latest/download"
+  local base="https://github.com/mosaico-labs/mosaico/releases/download/${MOSAICO_VERSION}"
   curl -fsSL -o "${tmp}/m.tgz" "${base}/mosaicod-linux-amd64.tar.gz" || { rm -rf "$tmp"; return 1; }
   if curl -fsSL -o "${tmp}/m.tgz.sha256" "${base}/mosaicod-linux-amd64.tar.gz.sha256"; then
     (cd "$tmp" && sed 's#  .*#  m.tgz#' m.tgz.sha256 | sha256sum -c --quiet -) || { rm -rf "$tmp"; return 1; }
@@ -303,11 +305,7 @@ mosaicod_from_source() {
   if ! have cargo; then
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.92 --no-modify-path
   fi
-  local src="${WS}/src/mosaico" ref="${MOSAICO_REF:-}"
-  # Build the latest *release* tag by default: `main` can be ahead of the mosaicolabs SDK on PyPI.
-  if [[ -z "$ref" ]]; then
-    ref="$(git ls-remote --tags --refs "$MOSAICO_GIT" 'v*' | awk -F/ '{print $NF}' | sort -V | tail -1)"
-  fi
+  local src="${WS}/src/mosaico" ref="${MOSAICO_REF:-${MOSAICO_VERSION}}"   # same version as the SDK
   rm -rf "$src"
   git clone --depth 1 ${ref:+--branch "$ref"} "$MOSAICO_GIT" "$src"
   # build.rs compiles ../../../proto with protox (pure Rust, no protoc); sqlx uses cached .sqlx queries
@@ -318,7 +316,9 @@ mosaicod_from_source() {
 install_mosaicod() {
   hdr "5/9 mosaicod"
   if [[ -x "${BIN_DIR}/mosaicod" ]] && "${BIN_DIR}/mosaicod" --version >/dev/null 2>&1; then
-    ok "mosaicod present ($("${BIN_DIR}/mosaicod" --version 2>/dev/null | head -1))"; return
+    local have; have="$("${BIN_DIR}/mosaicod" --version 2>/dev/null | head -1)"
+    if [[ "$have" == *"${MOSAICO_VERSION#v}"* ]]; then ok "mosaicod present (${have})"; return; fi
+    warn "mosaicod '${have}' does not match ${MOSAICO_VERSION} (the SDK's version) -> reinstalling"
   fi
   local order
   case "$MOSAICOD_FROM" in

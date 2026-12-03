@@ -7,7 +7,7 @@ pyarrow
 opencv-python-headless
 av
 pylance
-mosaicolabs
+mosaicolabs==0.7.0        # must match mosaicod (runpod/bootstrap.sh MOSAICO_VERSION)
 fastapi
 uvicorn[standard]
 httpx
