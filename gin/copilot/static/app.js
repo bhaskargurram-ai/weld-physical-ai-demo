@@ -77,10 +77,16 @@ function showTab(name) {
   $$(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
   if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
   lsSet("gin.tab", name);
-  ({ flow: loadFlow, camera: loadCamera, videos: loadVideos, trials: loadTrials, chat: () => $("#chatInput").focus() }[name] || (() => {}))();
+  ({ replay: () => loadReplay(), flow: loadFlow, camera: loadCamera, videos: loadVideos, trials: loadTrials, chat: () => $("#chatInput").focus() }[name] || (() => {}))();
 }
 $$(".tab-btn").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-const STEP_TAB = { data: "trials", mosaico: "camera", curator: "videos", cosmos: "camera", copilot: "chat" };
+const STEP_TAB = { data: "trials", mosaico: "camera", ginsim: "replay", curator: "videos", cosmos: "camera", copilot: "chat" };
+// the GinSim step (SIMULATED) sits between Mosaico and Curator; it is not part of the real-data chain's 5 steps
+function withSimStep(steps, sim) {
+  if (!sim) return steps;
+  const i = steps.findIndex((s) => s.id === "mosaico");
+  return [...steps.slice(0, i + 1), sim, ...steps.slice(i + 1)];
+}
 
 async function loadHealth() {
   try {
@@ -88,11 +94,11 @@ async function loadHealth() {
   } catch (e) { $("#pipeline").textContent = `health: ${e.message}`; return; }
   const box = $("#pipeline");
   box.innerHTML = "";
-  S.health.steps.forEach((s, i) => {
+  withSimStep(S.health.steps, S.health.sim_step).forEach((s, i) => {
     if (i) box.append(h("div", { class: "arrow" }));
-    box.append(h("div", { class: `stage-node ${s.status}`, title: `${s.detail}\nsource: ${s.source}`, onclick: () => showTab(STEP_TAB[s.id] || "flow") },
+    box.append(h("div", { class: `stage-node ${s.status} ${s.simulated ? "simstep" : ""}`, title: `${s.simulated ? "SIMULATED · " : ""}${s.detail}\nsource: ${s.source}`, onclick: () => showTab(STEP_TAB[s.id] || "flow") },
       h("span", { class: "num" }, `0${i + 1}`), h("span", { class: "st" }),
-      h("div", { class: "txt" }, h("span", { class: "nm" }, s.name), h("span", { class: "dt" }, s.metric))));
+      h("div", { class: "txt" }, h("span", { class: "nm" }, s.name, s.simulated ? h("span", { class: "simtag" }, "SIMULATED") : null), h("span", { class: "dt" }, s.metric))));
   });
   $("#llmBadge").textContent = S.health.llm.backend === "claude" ? S.health.llm.label : "Chat: scripted (no LLM)";
 }
@@ -101,8 +107,9 @@ async function loadHealth() {
 const STEP_WHAT = {
   data: "Six public sources: USDA-ARS gin-stream camera images (hand-labelled), lint-cleaner and plastic-removal trial tables, a 1919 USDA film, USDA NRCS harvest clips and a 1948 educational film.",
   mosaico: "gin.mosaico ingests every camera day, test lot, trial run and video as a Mosaico sequence with typed topics (/gin/camera/label, /gin/lint_quality, /gin/plastic_trial, /video/frame…).",
+  ginsim: "No public gin sensor recording exists, so GinSim SIMULATES gin streams for illustration (stand load, saw rpm, moisture, lint flow, power…), calibrated to the USDA trial ranges, with ground-truth anomalies, and pairs each session with an excerpt of REAL archival footage that was not recorded with it.",
   curator: "NVIDIA Cosmos Curator cuts the films and clips into shots, filters, captions them with its VLM and embeds them; camera frames go through the image path.",
-  cosmos: "Cosmos 3 Reasoner classifies curated camera frames and describes video clips; the Generator renders what-ifs from real frames. Every result keeps its source.",
+  cosmos: "Cosmos 3 Reasoner classifies curated camera frames, describes video clips and explains GinSim anomaly windows (footage + simulated signal summary); the Generator renders what-ifs from real frames. Every result keeps its source.",
   copilot: "This app: Claude with tools over the same files (or scripted answers computed from them when there is no API key).",
 };
 async function loadFlow() {
@@ -116,13 +123,17 @@ async function loadFlow() {
   wrap.append(h("p", { class: "flow-intro", html:
     "<b>GinWorld</b> runs the WeldWorld physical-AI chain on <b>real public cotton data</b>: real data → <b>Mosaico</b> → " +
     "<b>NVIDIA Cosmos Curator</b> → <b>NVIDIA Cosmos 3</b> → <b>Gin Copilot</b>. Every number below is counted live from the files " +
-    "each step wrote; a step that has not run yet shows as empty instead of being filled in." }));
-  const steps = h("div", { class: "flow-steps" });
-  f.steps.forEach((s, i) => {
+    "each step wrote; a step that has not run yet shows as empty instead of being filled in. One step is <b>simulated</b>: " +
+    "<b>GinSim</b> generates gin sensor streams for illustration and pairs them with real archival footage — it carries a " +
+    "<span class=\"badge sim\">SIMULATED</span> badge wherever its numbers appear." }));
+  const flowSteps = withSimStep(f.steps, f.sim_step);
+  const steps = h("div", { class: "flow-steps", style: { gridTemplateColumns: `repeat(${flowSteps.length}, minmax(0, 1fr))` } });
+  flowSteps.forEach((s, i) => {
     const chips = s.id === "cosmos" && s.by_source ? h("div", { class: "chips" }, Object.entries(s.by_source).map(([k, n]) =>
       h("span", { class: `badge ${k === "cosmos3-local" || k === "nim" ? "src-model" : k === "cache" ? "src-cache" : k === "placeholder" ? "src-ph" : "src-heur"}` }, `${n} ${k}`))) : null;
-    steps.append(h("div", { class: `fstep ${s.status}` },
-      h("div", { class: "top" }, h("span", { class: "n" }, i + 1), h("span", { class: "nm" }, s.name), h("span", { class: `st ${s.status}`, title: s.status })),
+    steps.append(h("div", { class: `fstep ${s.status} ${s.simulated ? "simstep" : ""}`, onclick: s.simulated ? () => showTab("replay") : null },
+      h("div", { class: "top" }, h("span", { class: "n" }, i + 1), h("span", { class: "nm" }, s.name), s.simulated ? h("span", { class: "badge sim" }, "SIMULATED") : null,
+        h("span", { class: `st ${s.status}`, title: s.status })),
       h("div", { class: "metric" }, s.metric), h("div", { class: "detail" }, s.detail), chips,
       h("div", { class: "what" }, STEP_WHAT[s.id] || ""),
       h("div", { class: "src" }, h("b", {}, "source: "), s.source)));
@@ -131,7 +142,7 @@ async function loadFlow() {
 
   // sources table + per-step facts
   const t = h("table", { class: "grid" }, h("tr", {}, h("th", {}, "Source"), h("th", {}, "Licence"), h("th", { class: "num" }, "Records"), h("th", {}, "Raw")));
-  for (const s of src.sources) {
+  for (const s of src.sources.filter((x) => !x.synthetic)) {
     t.append(h("tr", {}, h("td", {}, h("div", {}, s.short), h("div", { class: "dim" }, s.authors)),
       h("td", {}, licBadge(s)), h("td", { class: "num" }, s.records), h("td", {}, s.raw_present ? h("span", { class: "badge ok" }, "downloaded") : h("span", { class: "dim" }, "—"))));
   }
@@ -146,15 +157,494 @@ async function loadFlow() {
       ["Cosmos 3 frame classifications", `${cs.classify.model}/${cs.classify.total}`, "model results / all (cache/gin)"],
       ["Cosmos 3 clip descriptions", `${cs.describe.model}/${cs.describe.total}`, "model results / all (cache/gin)"],
       ["Cosmos 3 what-ifs", `${cs.what_if.model}/${cs.what_if.total}`, `model results / all${cs.what_if.placeholder ? ` · ${cs.what_if.placeholder} placeholder` : ""}`],
+      ["GinSim sessions — SIMULATED signals", f.kinds.gin_session || 0, "generated/SIM_* (synthetic: true; real footage)"],
+      ["Cosmos 3 anomaly explanations", cs.explain ? `${cs.explain.model}/${cs.explain.total}` : "0/0", "model results / all (GinSim windows)"],
     ].map(([a, b, c]) => h("tr", {}, h("td", {}, a), h("td", { class: "num" }, b), h("td", { class: "dim" }, c))));
   wrap.append(h("div", { class: "flow-grid2" },
     h("div", { class: "box" }, h("h3", {}, "Step 1 · the real data"), t),
     h("div", { class: "box" }, h("h3", {}, "Live counts"), facts,
-      h("div", { class: "note" }, h("b", {}, "Golden rule: "), "only real data is shown. Cosmos results carry their source ",
+      h("div", { class: "note" }, h("b", {}, "Golden rule: "), "real data is shown as it is; the only simulated part, the GinSim signals, is badged ",
+        h("span", { class: "badge sim" }, "SIMULATED"), " everywhere and never mixed into the USDA statistics. Cosmos results carry their source ",
         h("span", { class: "badge src-model" }, "COSMOS 3"), " ", h("span", { class: "badge src-cache" }, "CACHE"), " ",
         h("span", { class: "badge src-heur" }, "HEURISTIC"), " ", h("span", { class: "badge src-ph" }, "PLACEHOLDER"),
         "; only the first two are model output. When the data has no answer, the copilot says so."))));
   box.append(wrap);
+}
+
+/* ===================================================================== gin replay (GinSim: SIMULATED signals + REAL footage) */
+// docs/GIN.md section 7. Every value from signals.parquet is simulated for illustration: each plot, HUD row and
+// value carries a SIMULATED SIGNALS / SIM tag, and the player says the footage was not recorded with the signals.
+const RP_COL = { line: "#e9e4d8", grid: "rgba(255,255,255,0.045)", axis: "#5a6573", head: "#e0b25a", cal: "rgba(92,200,255,0.45)", sim: "rgba(242,179,61,0.55)" };
+const RP = { list: null, seq: null, detail: null, sig: null, dur: 0, charts: [], win: lsGet("gin.rpwin", "follow"), vt: 0, vplay: false,
+  vlast: 0, lastT: null, active: "", pendingT: null, want: null, wantT: null, hover: null };
+const FOLLOW_S = 20;
+const rpV = () => $("#rpVideo");
+const hexA = (hex, a) => { const n = parseInt(String(hex || "#8691a0").slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const simBadge = (txt = "SIMULATED SIGNALS") => h("span", { class: "badge sim", title: "GinSim: generated for illustration, not measured at a gin (docs/GIN.md section 7)" }, txt);
+const simTag = () => h("span", { class: "simtag", title: "Simulated value (GinSim), not a measurement" }, "SIM");
+const shortSeq = (s) => String(s || "").split("_").slice(0, 2).join("_");
+const evColor = (t) => ((RP.list && RP.list.anomaly_types[t]) || {}).color || "#8691a0";
+
+async function loadReplay(force = false) {
+  if (!RP.list || force) {
+    try { RP.list = await api("/api/sessions"); } catch (e) { $("#sessList").innerHTML = ""; $("#sessList").append(emptyState("Could not load sessions", e.message)); return; }
+  }
+  renderSessList();
+  const ss = RP.list.sessions;
+  if (!ss.length) { renderReplayEmpty(); return; }
+  const want = RP.want || RP.seq || lsGet("gin.rpseq", "");
+  const pick = ss.some((s) => s.sequence_name === want) ? want : (ss.find((s) => s.video_url && s.n_events) || ss[0]).sequence_name;
+  const t = RP.wantT;
+  RP.want = null; RP.wantT = null;
+  await selectSession(pick, t);
+}
+
+function renderSessList() {
+  const ss = RP.list.sessions, box = $("#sessList");
+  $("#sessCount").textContent = ss.length ? `${ss.length} sessions` : "";
+  box.innerHTML = "";
+  if (!ss.length) { box.append(h("div", { class: "dim", style: { padding: "8px" } }, "No GinSim sessions yet.")); return; }
+  for (const s of ss) {
+    box.append(h("button", { class: `sitem ${s.sequence_name === RP.seq ? "on" : ""}`, "data-seq": s.sequence_name, title: `${s.sequence_name}\n${s.title || ""}`, onclick: () => selectSession(s.sequence_name) },
+      s.poster_url ? h("span", { class: "th", style: { backgroundImage: `url("${s.poster_url}")` }, title: "Real archival footage" }, h("span", {}, "REAL")) : null,
+      h("div", { class: "s1" }, h("code", {}, shortSeq(s.sequence_name)), h("span", { class: "dim" }, s.duration_s ? `${fmt(s.duration_s, 0)} s` : ""),
+        s.fixture ? h("span", { class: "badge warn", title: s.fixture_note || "test fixture" }, "FIXTURE") : null),
+      h("div", { class: "vs", title: s.video_note }, s.video_url ? `▶ ${s.video_seq || "footage"}${s.video_year ? ` · ${s.video_year}` : ""}` : "no footage"),
+      s.scenario ? h("div", { class: "scn" }, s.scenario) : null,
+      h("div", { class: "achips" }, Object.keys(s.anomaly_counts).length ? Object.entries(s.anomaly_counts).map(([k, n]) =>
+        h("span", { class: "achip", style: { "--ac": evColor(k) } }, h("i"), `${(RP.list.anomaly_types[k] || {}).label || k}${n > 1 ? ` ×${n}` : ""}`))
+        : h("span", { class: "dim" }, "no anomalies"))));
+  }
+}
+
+function renderReplayEmpty() {
+  RP.seq = null; RP.detail = null; RP.sig = null;
+  RP.charts.forEach((c) => c.u.destroy()); RP.charts = [];
+  $("#rpTitle").textContent = "No GinSim sessions";
+  $("#rpChips").innerHTML = ""; $("#rpScenario").textContent = ""; $("#rpNote").innerHTML = ""; $("#rpHud").innerHTML = ""; $("#rpMarks").innerHTML = "";
+  const v = rpV(); if (v.getAttribute("src")) { v.removeAttribute("src"); v.load(); }
+  $("#rpCap").classList.add("hidden");
+  const em = $("#rpEmpty");
+  em.classList.remove("hidden"); em.innerHTML = "";
+  em.append(h("div", { class: "se-in" }, h("b", {}, "No GinSim sessions yet"),
+    "No public gin sensor recording exists, so GinSim generates illustrative streams and pairs them with real archival footage. Run python -m gin.sim (or the simulate stage of gin.run_pipeline) to write generated/SIM_*."));
+  $("#rpCharts").innerHTML = "";
+  $("#rpCharts").append(emptyState("No simulated signals to plot", "The plots appear once a session exists."));
+  $("#rpEvents").innerHTML = "";
+  $("#rpEvents").append(emptyState("No anomalies", "Each GinSim session lists its ground-truth anomaly windows here, with the Cosmos 3 explanation and, for plastic, the real USDA camera frame."));
+  $("#rpEvCount").textContent = "";
+}
+
+async function selectSession(seq, t = null) {
+  if (seq !== RP.seq || !RP.detail) {
+    RP.seq = seq; lsSet("gin.rpseq", seq);
+    $$(".sitem").forEach((b) => b.classList.toggle("on", b.dataset.seq === seq));
+    const enc = encodeURIComponent(seq);
+    let d, sig = null;
+    try { [d, sig] = await Promise.all([api(`/api/sessions/${enc}`), api(`/api/sessions/${enc}/signals?hz=10`).catch(() => null)]); }
+    catch (e) { $("#rpEvents").innerHTML = ""; $("#rpEvents").append(emptyState("Could not load the session", e.message)); return; }
+    if (RP.seq !== seq) return;
+    RP.detail = d; RP.sig = sig;
+    RP.dur = (sig && sig.t.length ? sig.t[sig.t.length - 1] : d.duration_s) || 0;
+    RP.vt = 0; RP.vplay = false; RP.active = null; RP.lastT = null;
+    renderRpHead(); renderRpEvents(); renderRpTimeline(); setRpVideo();
+  }
+  buildRpCharts();
+  if (t != null) rpSeek(t); else rpTick(true);
+}
+
+function renderRpHead() {
+  const d = RP.detail;
+  $("#rpTitle").textContent = d.sequence_name;
+  const vs = d.video_source || {};
+  const nModel = d.n_explained_model || 0;
+  $("#rpChips").innerHTML = "";
+  $("#rpChips").append(...[simBadge(),
+    d.video_url ? h("span", { class: "badge real", title: d.video_note }, "REAL ARCHIVAL FOOTAGE") : h("span", { class: "badge neutral" }, "no footage · signals only"),
+    d.video_url ? h("span", { class: "chip", title: vs.attribution || "" }, `${d.video_title || d.video_seq}${d.video_t0_s != null ? ` · from ${fmt(d.video_t0_s, 0)} s` : ""}`) : null,
+    d.video_url ? licBadge(vs) : null,
+    h("span", { class: "chip" }, `${fmt(d.duration_s, 0)} s`),
+    h("span", { class: "chip" }, plural(d.n_events, "anomaly").replace("anomalys", "anomalies")),
+    h("span", { class: `badge ${nModel ? "src-model" : "neutral"}`, title: "Anomaly windows with a real Cosmos 3 explanation / with any cached explanation" }, `Cosmos 3 explain ${nModel}/${d.n_events}`),
+    d.fixture ? h("span", { class: "badge warn", title: d.fixture_note }, "TEST FIXTURE") : null].flat().filter(Boolean));
+  $("#rpScenario").textContent = [d.scenario ? `Scenario (simulated): ${d.scenario}` : "", d.footage_shows ? `Footage shows: ${d.footage_shows}` : ""].filter(Boolean).join("  ·  ");
+  $("#rpScenario").title = $("#rpScenario").textContent;
+  const note = $("#rpNote");
+  note.innerHTML = "";
+  note.append(...[h("span", { class: "badge real" }, d.video_url ? "REAL ARCHIVAL FOOTAGE" : "NO FOOTAGE"), h("span", { class: "vn", title: d.video_note }, d.video_note),
+    d.video_url && vs.short ? h("span", { class: "dim" }, `${vs.short}${vs.license ? ` · ${vs.license}` : ""}`) : null].filter(Boolean));
+}
+
+function setRpVideo() {
+  const d = RP.detail, v = rpV();
+  $("#rpEmpty").classList.toggle("hidden", !!d.video_url);
+  $("#rpCap").classList.toggle("hidden", !d.video_url);
+  if (d.video_url) {
+    $("#rpCap").textContent = `REAL ARCHIVAL FOOTAGE · ${d.video_year || ""} · NOT RECORDED WITH THESE SIGNALS`;
+    if (v.getAttribute("src") !== d.video_url) { v.pause(); v.src = d.video_url; v.load(); }
+  } else {
+    if (v.getAttribute("src")) { v.pause(); v.removeAttribute("src"); v.load(); }
+    const em = $("#rpEmpty");
+    em.innerHTML = "";
+    em.append(h("div", { class: "se-in" }, h("b", {}, "No footage for this session"), "Signals-only replay: press play to step through the simulated streams."));
+  }
+  rpPlayIcon(false);
+}
+rpV().addEventListener("loadedmetadata", () => { if (RP.pendingT != null) { try { rpV().currentTime = RP.pendingT; } catch { /* */ } RP.pendingT = null; } rpTick(true); });
+rpV().addEventListener("seeked", () => rpTick(true));
+rpV().addEventListener("timeupdate", () => { if (rpV().paused) rpTick(true); });
+rpV().addEventListener("play", () => rpPlayIcon(true));
+rpV().addEventListener("pause", () => rpPlayIcon(false));
+rpV().addEventListener("ended", () => rpPlayIcon(false));
+rpV().addEventListener("click", () => rpToggle());
+
+function rpPlayIcon(on) {
+  $("#rpPlay").innerHTML = on ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+}
+function rpCurrentT() { const v = rpV(); return v.getAttribute("src") ? (v.currentTime || 0) : RP.vt; }
+function rpSeek(t) {
+  t = Math.max(0, Math.min(+t || 0, RP.dur || +t || 0));
+  RP.vt = t;
+  const v = rpV();
+  if (v.getAttribute("src")) {
+    if (v.readyState < 1) RP.pendingT = t;
+    else { try { v.currentTime = t; } catch { RP.pendingT = t; } }
+  }
+  RP.lastT = null;
+  rpTick(true);
+}
+function rpToggle() {
+  if (!RP.detail) return;
+  const v = rpV();
+  if (!v.getAttribute("src")) {
+    if (!RP.vplay && RP.vt >= RP.dur) RP.vt = 0;
+    RP.vplay = !RP.vplay; RP.vlast = performance.now(); rpPlayIcon(RP.vplay); return;
+  }
+  if (v.paused) { if (v.ended) v.currentTime = 0; v.play().catch(() => {}); } else v.pause();
+}
+$("#rpPlay").onclick = rpToggle;
+$("#rpTimeline").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  rpSeek(((e.clientX - r.left) / r.width) * (RP.dur || 0));
+});
+$("#rpWin").addEventListener("click", (e) => {
+  const w = e.target.closest("button")?.dataset.w;
+  if (!w) return;
+  RP.win = w; lsSet("gin.rpwin", w);
+  $$("#rpWin button").forEach((b) => b.classList.toggle("on", b.dataset.w === w));
+  RP.lastT = null; rpTick(true);
+});
+$$("#rpWin button").forEach((b) => b.classList.toggle("on", b.dataset.w === RP.win));
+document.addEventListener("keydown", (e) => {
+  if (S.tab !== "replay" || e.target.matches("input, textarea, select, button") || !RP.detail) return;
+  if (e.code === "Space") { e.preventDefault(); rpToggle(); }
+  if (e.code === "ArrowRight") rpSeek(rpCurrentT() + 1);
+  if (e.code === "ArrowLeft") rpSeek(rpCurrentT() - 1);
+});
+
+function renderRpTimeline() {
+  const marks = $("#rpMarks");
+  marks.innerHTML = "";
+  const d = RP.dur || 1, labelled = new Set();
+  let lastLbl = -1e9;
+  for (const e of RP.detail.events) {
+    const c = e.color || evColor(e.type), pos = (e.t_start / d) * 100;
+    const first = !labelled.has(e.type) && pos - lastLbl > 14;
+    if (first) { labelled.add(e.type); lastLbl = pos; }
+    marks.append(h("div", { class: "tl-mark ev", title: `${e.label} ${fmt(e.t_start)}–${fmt(e.t_end)} s · ${e.severity || ""} · GinSim ground truth`,
+      style: { left: `${pos}%`, width: `${Math.max(0.6, ((e.t_end - e.t_start) / d) * 100)}%`, background: `repeating-linear-gradient(135deg, ${hexA(c, 0.95)} 0 3px, ${hexA(c, 0.55)} 3px 6px)` } },
+      first ? h("span", { class: "lbl", style: { color: c } }, e.label) : null));
+  }
+}
+
+/* charts (uPlot, vendored with the welding copilot) */
+function rpParams() {
+  const sig = RP.sig;
+  const keys = (sig.key_signals || []).filter((p) => sig.series[p]);
+  return keys.length ? keys : Object.keys(sig.series).filter((p) => !(sig.info[p] || {}).binary).slice(0, 6);
+}
+function rpYRange(arr, lim) {
+  const vals = arr.filter((v) => v != null).sort((a, b) => a - b);
+  let lo = vals.length ? vals[Math.floor(vals.length * 0.005)] : Infinity;
+  let hi = vals.length ? vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.995))] : -Infinity;
+  if (lim) { lo = Math.min(lo, lim[0]); hi = Math.max(hi, lim[1]); }
+  if (!isFinite(lo)) return [0, 1];
+  const pad = (hi - lo || Math.abs(hi) || 1) * 0.14;
+  return [lo - pad, hi + pad];
+}
+function rpBandHook(p, lim) {
+  return (u) => {
+    const { ctx, bbox } = u, dpr = devicePixelRatio;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height); ctx.clip();
+    for (const e of RP.detail.events) {
+      const mine = (e.signals || []).includes(p), c = e.color || evColor(e.type);
+      const x0 = u.valToPos(e.t_start, "x", true), x1 = Math.max(u.valToPos(e.t_end, "x", true), x0 + 2 * dpr);
+      ctx.fillStyle = hexA(c, mine ? 0.2 : 0.07); ctx.fillRect(x0, bbox.top, x1 - x0, bbox.height);
+      if (mine) { ctx.fillStyle = hexA(c, 0.9); ctx.fillRect(x0, bbox.top, x1 - x0, 2 * dpr); }
+    }
+    if (lim) {
+      const yHi = u.valToPos(lim[1], "y", true), yLo = u.valToPos(lim[0], "y", true);
+      ctx.fillStyle = "rgba(92,200,255,0.05)"; ctx.fillRect(bbox.left, yHi, bbox.width, Math.max(0, yLo - yHi));
+      ctx.setLineDash([4 * dpr, 4 * dpr]); ctx.strokeStyle = RP_COL.cal; ctx.lineWidth = dpr;
+      for (const y of lim[0] === lim[1] ? [yLo] : [yLo, yHi]) { ctx.beginPath(); ctx.moveTo(bbox.left, y); ctx.lineTo(bbox.left + bbox.width, y); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    ctx.fillStyle = RP_COL.sim; ctx.font = `600 ${9 * dpr}px IBM Plex Mono`; ctx.textAlign = "right";
+    ctx.fillText("SIMULATED", bbox.left + bbox.width - 6 * dpr, bbox.top + 11 * dpr);
+    ctx.restore();
+  };
+}
+function rpPlayhead(u) {
+  const x = u.valToPos(rpCurrentT(), "x", true), { ctx, bbox } = u;
+  if (x < bbox.left || x > bbox.left + bbox.width) return;
+  ctx.save();
+  ctx.strokeStyle = RP_COL.head; ctx.lineWidth = 2 * devicePixelRatio; ctx.shadowColor = RP_COL.head; ctx.shadowBlur = 6;
+  ctx.beginPath(); ctx.moveTo(x, bbox.top); ctx.lineTo(x, bbox.top + bbox.height); ctx.stroke();
+  ctx.restore();
+}
+function rpOpts(p, el, last, height, yr, sync, drawClear, setCursor) {
+  const d = p ? (RP.sig.info[p] || {}).d ?? 1 : 0;
+  return {
+    width: Math.max(100, el.clientWidth), height: height + (last ? 18 : 0), padding: [3, 14, 0, 0],
+    cursor: { sync: { key: sync.key }, drag: { x: false, y: false }, points: { show: false }, y: false },
+    legend: { show: false },
+    scales: { x: { time: false, auto: false, min: 0, max: RP.dur }, y: { range: () => yr } },
+    axes: [
+      { show: last, stroke: RP_COL.axis, size: 18, gap: 2, grid: { stroke: RP_COL.grid, width: 1 }, ticks: { show: false }, font: "10px IBM Plex Mono", values: (u, v) => v.map((x) => `${x}s`) },
+      p ? { stroke: RP_COL.axis, size: 42, gap: 3, grid: { stroke: RP_COL.grid, width: 1 }, ticks: { show: false }, font: "10px IBM Plex Mono",
+        splits: (u) => { const a = u.scales.y.min, b = u.scales.y.max; return [a + (b - a) * 0.2, a + (b - a) * 0.8]; }, values: (u, v) => v.map((x) => fmt(x, d)) }
+        : { size: 42, show: true, stroke: "transparent", grid: { show: false }, ticks: { show: false }, values: () => [] },
+    ],
+    series: [{}, p ? { stroke: RP_COL.line, width: 1.5, spanGaps: true } : { show: false }],
+    hooks: { drawClear, draw: [rpPlayhead], setCursor: [setCursor] },
+  };
+}
+function buildRpCharts() {
+  RP.charts.forEach((c) => c.u.destroy());
+  RP.charts = [];
+  const box = $("#rpCharts");
+  box.innerHTML = "";
+  if (!RP.detail) return;
+  const sig = RP.sig;
+  if (!sig || !sig.t.length) { box.append(emptyState("No signals", "This session has no signals.parquet.")); return; }
+  if (!box.clientHeight) return;     // tab hidden: built on show
+  const params = rpParams();
+  const stripH = 24;
+  const avail = box.clientHeight - 18 - stripH - 10;
+  const height = Math.max(30, Math.floor(avail / Math.max(params.length, 1)) - 1);
+  box.classList.toggle("tight", height < 44);
+  const sync = uPlot.sync("ginrp");
+  const cal = Object.fromEntries((RP.detail.calibration || []).map((c) => [c.signal, c]));
+  params.forEach((p) => {
+    const info = sig.info[p] || { label: p, unit: "", d: 1 };
+    const c = cal[p];
+    const lim = c && c.lo != null && c.hi != null ? [c.lo, c.hi] : null;
+    const hot = RP.detail.events.some((e) => (e.signals || []).includes(p));
+    const row = h("div", { class: `chart-row ${hot ? "hot" : ""}` },
+      h("div", { class: "chart-lbl" }, h("div", { class: "n", title: info.label }, info.short || info.label, simTag()),
+        h("div", { class: "val", id: `rpv-${p}` }, "—"),
+        c && c.range_text ? h("div", { class: `lim ${c.assumed ? "assumed" : ""}`, title: `Calibrated range of the simulation · basis: ${c.basis || "not recorded"}${c.note ? `\n${c.note}` : ""}` },
+          `${c.assumed ? "assumed" : "USDA"} ${c.range_text}`) : null),
+      h("div", { class: "chart-box" }));
+    box.append(row);
+    const el = row.querySelector(".chart-box");
+    const u = new uPlot(rpOpts(p, el, false, height, rpYRange(sig.series[p], lim), sync, [rpBandHook(p, lim)], (u) => rpShowVal(p, u.cursor.idx)), [sig.t, sig.series[p]], el);
+    u.over.addEventListener("click", (e) => rpSeek(u.posToVal(e.offsetX, "x")));
+    u.over.addEventListener("mouseleave", () => rpShowVal(p, null));
+    RP.charts.push({ p, u, el });
+  });
+  buildRpStrip(box, sync, stripH);
+  RP.lastT = null;
+  rpTick(true);
+}
+/* anomaly lane under the plots: one coloured block per ground-truth window, hover for the note, click to seek */
+function buildRpStrip(box, sync, stripH) {
+  const evs = RP.detail.events;
+  const row = h("div", { class: "chart-row ev-row" },
+    h("div", { class: "chart-lbl" }, h("div", { class: "n" }, "Anomalies"), h("div", { class: "ndt-sum" }, evs.length ? "GinSim ground truth" : "none in this session")),
+    h("div", { class: "chart-box" }));
+  box.append(row);
+  const el = row.querySelector(".chart-box");
+  const draw = (u) => {
+    const { ctx, bbox } = u, dpr = devicePixelRatio;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height); ctx.clip();
+    ctx.fillStyle = "rgba(255,255,255,0.025)"; ctx.fillRect(bbox.left, bbox.top + 3, bbox.width, bbox.height - 6);
+    for (const e of evs) {
+      const x0 = u.valToPos(e.t_start, "x", true), x1 = Math.max(u.valToPos(e.t_end, "x", true), x0 + 3 * dpr);
+      ctx.fillStyle = e === RP.hover ? "#fff" : (e.color || evColor(e.type));
+      ctx.fillRect(x0, bbox.top + 3, x1 - x0, bbox.height - 6);
+      if (x1 - x0 > 70 * dpr) {
+        ctx.fillStyle = "#0b0e12"; ctx.font = `600 ${9.5 * dpr}px IBM Plex Mono`; ctx.textAlign = "left";
+        ctx.fillText(e.label.toUpperCase(), x0 + 5 * dpr, bbox.top + bbox.height / 2 + 3.5 * dpr);
+      }
+    }
+    ctx.restore();
+  };
+  const u = new uPlot(rpOpts(null, el, true, stripH, [0, 1], sync, [draw], () => {}), [RP.sig.t, RP.sig.t.map(() => 0.5)], el);
+  const tip = $("#tip");
+  u.over.addEventListener("mousemove", (e) => {
+    const t = u.posToVal(e.offsetX, "x"), tol = u.posToVal(e.offsetX + 4, "x") - t;
+    const ev = evs.find((x) => t >= x.t_start - tol && t <= x.t_end + tol);
+    if (ev !== RP.hover) { RP.hover = ev; u.redraw(false, false); }
+    if (!ev) { tip.classList.add("hidden"); return; }
+    tip.innerHTML = "";
+    tip.append(h("b", { style: { color: ev.color } }, ev.label), h("div", {}, `${fmt(ev.t_start)}–${fmt(ev.t_end)} s · severity ${ev.severity || "n/a"}`),
+      ev.note ? h("div", {}, ev.note) : null, h("div", { class: "sub" }, "GinSim ground truth (simulated) · click to seek"));
+    tip.classList.remove("hidden");
+    tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 300)}px`; tip.style.top = `${e.clientY - 90}px`;
+  });
+  u.over.addEventListener("mouseleave", () => { RP.hover = null; tip.classList.add("hidden"); u.redraw(false, false); });
+  u.over.addEventListener("click", (e) => { const ev = RP.hover; rpSeek(ev ? Math.max(0, ev.t_start - 2) : u.posToVal(e.offsetX, "x")); });
+  RP.charts.push({ p: null, u, el, strip: true });
+}
+function rpResize() {
+  if (S.tab !== "replay" || !RP.charts.length) return;
+  buildRpCharts();
+}
+window.addEventListener("resize", () => { clearTimeout(RP.rz); RP.rz = setTimeout(rpResize, 150); });
+
+function rpIdx(t) {
+  const ts = RP.sig?.t || [];
+  let lo = 0, hi = ts.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (ts[m] < t) lo = m + 1; else hi = m; }
+  return Math.max(0, lo);
+}
+function rpShowVal(p, idx) {
+  const el = document.getElementById(`rpv-${p}`);
+  if (!el || !RP.sig) return;
+  const hover = idx != null, i = hover ? idx : rpIdx(rpCurrentT());
+  const info = RP.sig.info[p] || {};
+  el.innerHTML = "";
+  el.append(fmt(RP.sig.series[p][i], info.d ?? 1), h("small", {}, `${info.unit || ""}${hover ? ` @${fmt(RP.sig.t[i])}s` : ""}`));
+}
+const activeEvents = (t) => (RP.detail?.events || []).filter((e) => t >= e.t_start - 0.05 && t <= e.t_end + 0.05);
+function renderRpHud(t) {
+  const hud = $("#rpHud");
+  if (!RP.sig) { hud.innerHTML = ""; return; }
+  const i = rpIdx(t), act = activeEvents(t);
+  const hot = new Set(act.flatMap((e) => e.signals || []));
+  hud.innerHTML = "";
+  hud.append(h("div", { class: "hud-h", title: "GinSim: simulated for illustration, not measured" }, "SIMULATED SIGNALS"));
+  for (const p of rpParams()) {
+    const info = RP.sig.info[p] || {};
+    hud.append(h("div", { class: `r ${hot.has(p) ? "bad" : ""}` }, h("div", { class: "k" }, h("span", {}, info.short || info.label), h("span", { class: "sim" }, "SIM")),
+      h("div", { class: "v" }, fmt(RP.sig.series[p][i], info.d ?? 1), h("small", {}, info.unit || ""))));
+  }
+  const flash = $("#rpFlash");
+  const on = ["plastic_detected", "air_knife_fired"].filter((p) => RP.sig.series[p] && RP.sig.series[p][i] >= 1);
+  flash.classList.toggle("hidden", !act.length && !on.length);
+  if (act.length || on.length) {
+    const e = act[0];
+    flash.style.setProperty("--dc", e ? (e.color || evColor(e.type)) : "#e76624");
+    flash.textContent = [e ? `● ${e.label} · ${fmt(t - e.t_start)} s in` : null,
+      on.includes("plastic_detected") ? "camera: plastic" : null, on.includes("air_knife_fired") ? "air knife fired" : null].filter(Boolean).join(" · ") + " · simulated";
+  }
+  const key = act.map((e) => e.index).join(",");
+  if (key !== RP.active) {
+    RP.active = key;
+    $$("#rpEvents .evcard").forEach((c) => c.classList.toggle("on", act.some((e) => String(e.index) === c.dataset.i)));
+    const first = act.length ? $(`#rpEvents .evcard[data-i="${act[0].index}"]`) : null;
+    if (first) first.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+function rpTick(force = false) {
+  if (!RP.detail) return;
+  const t = rpCurrentT();
+  if (!force && RP.lastT != null && Math.abs(t - RP.lastT) < 0.02) return;
+  RP.lastT = t;
+  $("#rpTime").textContent = `${fmt(t)} s`;
+  $("#rpHead").style.left = `calc(${(t / (RP.dur || 1)) * 100}% - 1px)`;
+  let min = 0, max = RP.dur;
+  if (RP.win === "follow" && RP.dur > FOLLOW_S) { min = Math.max(0, Math.min(t - FOLLOW_S * 0.7, RP.dur - FOLLOW_S)); max = min + FOLLOW_S; }
+  for (const c of RP.charts) {
+    if (c.u.scales.x.min !== min || c.u.scales.x.max !== max) c.u.setScale("x", { min, max });
+    else c.u.redraw(false, false);
+    if (c.p && c.u.cursor.idx == null) rpShowVal(c.p, null);
+  }
+  renderRpHud(t);
+}
+(function rpLoop(now) {
+  if (S.tab === "replay" && RP.detail) {
+    const v = rpV();
+    if (RP.vplay && !v.getAttribute("src")) {
+      RP.vt += ((now || 0) - RP.vlast) / 1000; RP.vlast = now || 0;
+      if (RP.vt >= RP.dur) { RP.vt = RP.dur; RP.vplay = false; rpPlayIcon(false); }
+      rpTick();
+    } else if (!v.paused) rpTick();
+  }
+  requestAnimationFrame(rpLoop);
+})();
+
+/* event panel: ground truth + simulated values + Cosmos 3 explanation + the real USDA frame at plastic events */
+function statRows(e) {
+  const st = e.signal_stats || {};
+  const info = (p) => (RP.sig?.info?.[p]) || { label: p.replace(/_/g, " "), unit: "", d: 1 };
+  return Object.entries(st).map(([p, s]) => {
+    const inf = info(p);
+    if (inf.binary) return h("div", { class: "srow" }, h("span", {}, s.label || inf.label), h("b", {}, s.max >= 1 ? "on" : "off"), simTag());
+    const up = s.baseline_mean == null || (s.mean != null && s.mean >= s.baseline_mean);
+    return h("div", { class: "srow", title: `window mean ${fmt(s.mean, inf.d)} · rest of session ${fmt(s.baseline_mean, inf.d)}` },
+      h("span", {}, s.label || inf.label), h("b", {}, `${up ? "▲" : "▼"} ${fmt(up ? s.max : s.min, inf.d)} ${s.unit || inf.unit || ""}`),
+      h("span", { class: "dim" }, s.baseline_mean != null ? `rest ${fmt(s.baseline_mean, inf.d)}` : ""), simTag());
+  });
+}
+function explainBlock(e) {
+  const xs = e.explanations || [];
+  if (!xs.length) return h("div", { class: "ex none" }, h("div", { class: "exh" }, h("b", {}, "Cosmos 3 explanation")),
+    h("div", { class: "dim" }, "Not explained yet: gin.cosmos warm has not sent this window to the Reasoner (--limit-explain)."));
+  return xs.map((x) => h("div", { class: `ex ${x.is_model ? "model" : "fb"}` },
+    h("div", { class: "exh" }, h("b", {}, x.is_model ? "Cosmos 3 explanation" : "Not a Cosmos 3 result"), srcBadge(x),
+      x.confidence != null ? h("span", { class: "dim" }, `confidence ${fmt(x.confidence, 2)}`) : null,
+      x.latency_s != null ? h("span", { class: "dim" }, `${x.latency_s} s`) : null),
+    x.text ? h("p", {}, x.text) : h("p", { class: "dim" }, x.is_model ? "(no text in the result)" : `No model output${x.error ? `: ${x.error}` : ""}.`),
+    x.cause ? h("p", { class: "muted" }, h("b", {}, "Likely cause: "), [].concat(x.cause).join("; ")) : null,
+    x.operator_check ? h("p", { class: "muted" }, h("b", {}, "Check: "), [].concat(x.operator_check).join("; ")) : null,
+    x.is_model ? h("div", { class: "sub" }, "Reasoner input: the real footage clip + the simulated signal summary.") : null));
+}
+function frameBlock(f) {
+  if (!f) return null;
+  if (!f.url) return h("div", { class: "note warn" }, `Camera frame ${f.image || ""} is referenced but not on disk.`);
+  return h("figure", { class: "evframe" },
+    h("img", { src: f.url, alt: `real USDA gin-camera frame ${f.image}`, loading: "lazy", onclick: () => frameLightbox(f) }),
+    h("figcaption", {}, h("span", { class: "badge real" }, "REAL USDA CAMERA FRAME"), clsEl(f.hand || "plastic"),
+      f.usda ? h("span", { class: "dim" }, ` USDA model: ${CLS_L[f.usda] || f.usda_raw}`) : null, licBadge(f.source),
+      h("div", { class: "sub" }, f.note), h("div", { class: "dim mono" }, f.image)));
+}
+function frameLightbox(f) {
+  $("#lbImg").src = f.url;
+  const c = $("#lbCap");
+  c.innerHTML = "";
+  c.append(h("span", {}, f.image), h("span", {}, "hand: ", clsEl(f.hand || "plastic")), h("span", {}, "real USDA gin-camera frame · attached by GinSim for illustration"));
+  $("#lightbox").classList.remove("hidden");
+}
+function eventCard(e, opts = {}) {
+  const c = e.color || evColor(e.type);
+  return h("div", { class: `evcard ${opts.compact ? "compact" : ""}`, "data-i": e.index, style: { "--ac": c } },
+    h("div", { class: "evh" }, h("span", { class: "achip", style: { "--ac": c } }, h("i"), e.label || e.type),
+      e.severity ? h("span", { class: `badge ${e.severity === "high" ? "crit" : e.severity === "med" ? "warn" : "neutral"}` }, e.severity) : null,
+      h("button", { class: "btn small seek", title: "Seek the replay to this window", onclick: () => opts.onSeek ? opts.onSeek(e) : rpSeek(Math.max(0, e.t_start - 2)) },
+        `▶ ${fmt(e.t_start)}–${fmt(e.t_end)} s`)),
+    e.note ? h("div", { class: "gt" }, h("b", {}, "Ground truth (GinSim): "), e.note) : null,
+    (e.signal_stats && Object.keys(e.signal_stats).length) ? h("div", { class: "stats" }, h("div", { class: "sh" }, "Simulated values in the window", simBadge("SIMULATED")), statRows(e)) : null,
+    explainBlock(e),
+    frameBlock(e.camera_frame_info));
+}
+function renderRpEvents() {
+  const d = RP.detail, box = $("#rpEvents");
+  box.innerHTML = "";
+  $("#rpEvCount").textContent = `${plural(d.events.length, "window")} · ground truth`;
+  if (!d.events.length) box.append(emptyState("No anomalies in this session", "GinSim injected none: this session is normal running."));
+  for (const e of d.events) box.append(eventCard(e));
+  const cal = d.calibration || [];
+  if (cal.length) {
+    const t = h("table", { class: "grid cal" }, h("tr", {}, h("th", {}, "Signal"), h("th", { class: "num" }, "Range"), h("th", {}, "Basis")));
+    for (const c of cal) t.append(h("tr", { class: c.assumed ? "assumed" : "", title: c.note || "" }, h("td", {}, c.label), h("td", { class: "num" }, `${c.range_text ?? "—"} ${c.unit || ""}`),
+      h("td", {}, c.assumed ? h("span", { class: "badge warn" }, "assumed") : (c.basis || "—"))));
+    box.append(h("details", { class: "calib" }, h("summary", {}, `What the simulation is calibrated to (${cal.length})`), t,
+      h("div", { class: "sub" }, "Ranges from the real USDA lint-cleaner trials and the USDA-ARS 2009 energy audit where they exist; values without a source are marked assumed.")));
+  }
 }
 
 /* ===================================================================== gin camera */
@@ -494,7 +984,8 @@ function scrollChat() { const m = $("#messages"); m.scrollTop = m.scrollHeight; 
 function welcome() {
   const m = botMsg();
   m.append(h("div", { class: "md", html: md("**Gin Copilot** on real public cotton data: USDA-ARS gin-camera frames, lint-cleaner and plastic-removal " +
-    "trials, and ginning films. I answer from the records in **Mosaico**, the **Cosmos Curator** manifest and the **Cosmos 3** cache, " +
+    "trials, and ginning films — plus **GinSim** sessions whose sensor streams are **simulated** for illustration (I say so whenever I quote them). " +
+    "I answer from the records in **Mosaico**, the **Cosmos Curator** manifest and the **Cosmos 3** cache, " +
     "always with the *n* behind a number and the source of every Cosmos result. When the data has no answer, I say so.\n\n" +
     "Start with the numbered demo prompts →") }));
 }
@@ -579,14 +1070,15 @@ function handleEvent(st, ev) {
     case "done": if (st.thinkEl) st.thinkEl.firstChild.textContent = "Reasoning"; break;
   }
 }
-const TAB_L = { flow: "How it works", camera: "Gin camera", videos: "Videos", trials: "Gin trials" };
+const TAB_L = { replay: "Gin replay", flow: "How it works", camera: "Gin camera", videos: "Videos", trials: "Gin trials" };
 function applyUi(a) {
+  if (a.tab === "replay") { RP.want = a.sequence || null; RP.wantT = a.t ?? null; }
   if (a.tab === "camera") Object.assign(S.cam, { cls: a.cls || "", day: a.day || "", label: "hand", disagree: false, limit: 120 });
   if (a.tab === "videos" && a.sequence) S.vids.sel = a.sequence;
 }
 function uiJump(a) {
   applyUi(a);
-  const what = [a.cls && CLS_L[a.cls], a.day, a.sequence, a.trial && `${a.trial} trials`].filter(Boolean).join(" · ");
+  const what = [a.cls && CLS_L[a.cls], a.day, a.sequence, a.t != null ? `@ ${fmt(a.t)} s` : null, a.trial && `${a.trial} trials`].filter(Boolean).join(" · ");
   return h("div", { class: "jump" }, h("button", { class: "btn small", onclick: () => { applyUi(a); showTab(a.tab); } }, `Open ${TAB_L[a.tab] || a.tab}${what ? " · " + what : ""} →`));
 }
 function renderCard(c) {
@@ -603,6 +1095,12 @@ function renderCard(c) {
   }
   if (c.type === "matrix") return h("div", { class: "card" }, cmTable(c, c.title, c.note));
   if (c.type === "note") return h("div", { class: `note ${c.level || ""}` }, c.text);
+  if (c.type === "event") {
+    const e = { ...c.event, explanations: c.explanations, camera_frame_info: c.camera_frame };
+    const open = (ev) => { RP.want = c.sequence_name; RP.wantT = Math.max(0, ev.t_start - 2); showTab("replay"); };
+    return h("div", { class: "card evc" }, h("div", { class: "ct" }, `${c.sequence_name} · event #${c.event.index} `, simBadge()),
+      eventCard(e, { compact: true, onSeek: open }), h("div", { class: "cn" }, c.video_note));
+  }
   if (c.type === "video") return h("div", { class: "card video" }, h("div", { class: "ct" }, c.title, " ", h("span", { class: "badge accent" }, c.year), " ", licBadge({ license: c.license, internal_only: c.internal_only })),
     c.video_url ? h("video", { src: c.video_url, poster: c.poster_url || null, controls: true, preload: "metadata" }) : h("div", { class: "dim" }, "no playable video"),
     c.scene ? h("div", { class: "cn" }, c.scene) : null);
@@ -615,10 +1113,11 @@ async function openCredits() {
   const box = $("#creditsBody");
   try { S.sources = S.sources || await api("/api/sources"); } catch (e) { box.textContent = e.message; return; }
   box.innerHTML = "";
-  box.append(h("div", { class: "note" }, "All data in this demo is real and public. ", h("b", {}, "INTERNAL ONLY"),
+  box.append(h("div", { class: "note" }, "All data in this demo is real and public, except the GinSim sensor streams, which are ", h("b", {}, "SIMULATED"),
+    " for illustration (badged everywhere). ", h("b", {}, "INTERNAL ONLY"),
     " sources (CC BY-NC-ND) are fine for this internal demo and must be dropped before any external or commercial use."));
   for (const s of S.sources.sources) box.append(h("div", { class: "credit" },
-    h("div", { class: "t" }, s.title, licBadge(s), h("span", { class: "badge neutral" }, `${s.records} records loaded`)),
+    h("div", { class: "t" }, s.title, licBadge(s), s.synthetic ? simBadge("SIMULATED") : null, h("span", { class: "badge neutral" }, `${s.records} records loaded`)),
     h("div", { class: "a" }, s.authors),
     h("div", { class: "l" }, h("a", { href: s.url, target: "_blank", rel: "noopener" }, s.url), s.doi ? h("span", {}, `DOI ${s.doi}`) : null),
     h("div", { class: "att" }, s.attribution)));
@@ -635,7 +1134,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("#cred
   welcome();
   loadSuggestions();
   await loadHealth();
-  const want = (location.hash || "").slice(1) || lsGet("gin.tab", "flow");
+  const want = (location.hash || "").slice(1) || lsGet("gin.tab", "replay");
   showTab(want);
   setInterval(loadHealth, 30000);
   window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (t && t !== S.tab) showTab(t); });

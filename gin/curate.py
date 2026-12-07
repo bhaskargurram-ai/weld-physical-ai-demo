@@ -13,6 +13,11 @@ Video items (the films and NRCS harvest clips)
 Image items (gin-stream camera frames): the lite image path for every backend (Curator handles video only):
   JPEG copy, quality metrics, lite embedding, template caption built only from sidecar facts.
 
+GinSim session items (``kind: gin_session``, docs/GIN.md section 7) are video items like the films: real archival
+footage paired with SIMULATED signals. Their template captions say so ("simulated sensor signals", "archival
+footage") and name the simulated anomaly windows that overlap each clip; the manifest ``labels`` of their clips add
+``synthetic_signals: true`` and ``events_in_clip``.
+
 Filters reject only unusable items (unreadable, near-black, archive slates, blank white, extreme blur, too
 short) - never black-and-white film or bright, low-contrast cotton for being what they are. Near-duplicates
 are removed within one label (images: hand label; videos: one source video).
@@ -35,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from curate.common import CLIP_DEFAULTS, ClipInput, discover_inputs
+from curate.common import CLIP_DEFAULTS, ClipInput, defects_overlapping, discover_inputs
 from curate.manifest import ClipRecord, dedup, write_lance
 from gin import config
 from gin.prompts import GIN_CURATOR_CAPTION_PROMPT, norm_class
@@ -113,6 +118,19 @@ def item_kind(inp: ClipInput) -> str:
     return str(inp.sidecar.get("kind") or ("camera_day" if inp.is_image else "video"))
 
 
+def is_session(inp: ClipInput) -> bool:
+    """A GinSim session item (SIMULATED signals + real archival footage)."""
+    sc = inp.sidecar
+    return str(sc.get("kind")) == "gin_session" or bool(sc.get("synthetic_signals"))
+
+
+def session_events_in(inp: ClipInput, t0: float, t1: float) -> list[dict[str, Any]]:
+    """Simulated anomaly windows of a session that overlap [t0, t1] (session seconds), compact."""
+    evs = [e for e in (inp.sidecar.get("events") or []) if isinstance(e, dict)]
+    return [{"type": e.get("type"), "t_start": e.get("t_start"), "t_end": e.get("t_end"),
+             "severity": e.get("severity"), "synthetic": True} for e in defects_overlapping(evs, t0, t1)]
+
+
 def item_labels(inp: ClipInput) -> dict[str, Any]:
     """Sidecar labels with the classes normalised to cotton|plastic|empty_tray|hand (raw spelling kept)."""
     raw = inp.sidecar.get("labels") if isinstance(inp.sidecar.get("labels"), dict) else {}
@@ -146,6 +164,8 @@ def template_caption(rec: ClipRecord) -> str:
             bits.append(f"Image {q['width']}x{q['height']} px.")
         bits.append(f"Source: {src.get('title')} ({src.get('license')}).")
         return " ".join(bits)
+    if is_session(inp):
+        return session_caption(rec)
     f = video_facts(inp)
     era = []
     if f["year"]:
@@ -157,6 +177,32 @@ def template_caption(rec: ClipRecord) -> str:
     if f["scene"]:
         head += f" Archive description of the whole video (not of this excerpt): {f['scene']}"
     return head + " This excerpt has no individual description (template caption)."
+
+
+def session_caption(rec: ClipRecord) -> str:
+    """Template caption of a GinSim session clip: archival footage + simulated sensor signals, overlapping windows."""
+    inp = rec.source
+    sc = inp.sidecar
+    vsrc = sc.get("video_source") if isinstance(sc.get("video_source"), dict) else {}
+    era = [str(sc["year"])] if sc.get("year") else []
+    if sc.get("color") is not None:
+        era.append("colour" if sc["color"] else "black-and-white")
+    vt0 = sc.get("video_t0_s")
+    where = (f" ({vt0 + rec.t0_s:.1f}-{vt0 + rec.t1_s:.1f} s of the film)"
+             if isinstance(vt0, (int, float)) else "")
+    head = (f"Excerpt {rec.t0_s:.1f}-{rec.t1_s:.1f} s of GinSim session {inp.sequence_name}: archival footage"
+            f"{' (' + ', '.join(era) + ')' if era else ''} from \"{vsrc.get('title') or sc.get('video_seq')}\"{where}, "
+            "shown with simulated sensor signals (GinSim, for illustration; the footage was not recorded with these "
+            "signals).")
+    if sc.get("scene"):
+        head += f" The footage window shows: {sc['scene']}."
+    evs = session_events_in(inp, rec.t0_s, rec.t1_s)
+    if evs:
+        head += " Simulated anomaly windows overlapping this clip: " + "; ".join(
+            f"{e['type']} {e['t_start']:.1f}-{e['t_end']:.1f} s ({e['severity']})" for e in evs) + "."
+    else:
+        head += " No simulated anomaly window overlaps this clip."
+    return head + " (template caption)"
 
 
 # ------------------------------------------------------------------ filters / dedup
@@ -218,6 +264,9 @@ def manifest_row(r: ClipRecord) -> dict[str, Any]:
         "labels": item_labels(r.source),
         "source": gin_source(r.source.sidecar),
     }
+    if is_session(r.source):
+        row["labels"] = {**row["labels"], "synthetic_signals": True,
+                         "events_in_clip": session_events_in(r.source, r.t0_s, r.t1_s)}
     assert tuple(row) == MANIFEST_KEYS
     return row
 
@@ -261,7 +310,14 @@ def write_card(rows: list[dict], out: Path, backend: str, skipped: dict[str, str
     if internal:
         L += [f"> **INTERNAL USE ONLY.** Contains material licensed CC BY-NC-ND ({', '.join(internal)}). "
               "Drop every row whose `source.internal_only` is true before any external or commercial use.", ""]
-    L += ["All items are real public data; nothing is simulated. Captions marked `" + TEMPLATE_MODEL + "` are "
+    n_sim = sum(1 for r in rows if r.get("kind") == "gin_session")
+    if n_sim:
+        L += [f"> **SIMULATED SIGNALS.** {n_sim} rows (`kind: gin_session`, source `ginsim`) are real archival footage "
+              "paired with GinSim sensor streams generated by this repository for illustration "
+              "(docs/GIN.md section 7). The footage was not recorded with those signals; their anomaly windows "
+              "(`labels.events_in_clip`) are simulated ground truth.", ""]
+    L += [("All other items are real public data; nothing else is simulated." if n_sim else
+           "All items are real public data; nothing is simulated.") + " Captions marked `" + TEMPLATE_MODEL + "` are "
           "built only from source facts (source, capture time, hand label, what the camera is / the archive's "
           "description of the whole video); other caption models are Cosmos Curator's VLM.", "",
           "## Sources", "", "| source | licence | internal only | kept / total | attribution |", "|---|---|---|---|---|"]

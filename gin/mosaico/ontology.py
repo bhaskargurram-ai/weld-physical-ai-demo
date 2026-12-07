@@ -7,7 +7,7 @@ auto-registers in the SDK's ontology registry and gets a ``.Q`` proxy for server
 
 Every measured value is optional and nullable: the USDA tables write missing values as ``.``, and those stay
 null here (never filled, never interpolated). Field descriptions carry the units from the sources' column
-descriptions.
+descriptions. The ``GinSim*`` classes hold SIMULATED streams (docs/GIN.md section 7), never measurements.
 """
 from __future__ import annotations
 
@@ -156,6 +156,48 @@ class GinCameraLabel(Serializable):
                                                "the same path is listed in the /gin/camera/frame topic metadata")
 
 
+# ------------------------------------------------------------------ GinSim (docs/GIN.md section 7): SIMULATED signals
+# These four classes carry GinSim streams only (sequence metadata synthetic=true, source_id "ginsim"). They are never
+# real measurements: the copilot must say "simulated" whenever it quotes them.
+
+
+class GinSimGinStand(Serializable):
+    """SIMULATED gin-stand and lint-cleaner drive signals at 10 Hz (topic /sim/gin_stand)."""
+
+    gin_stand_load_pct: MosaicoType.float64 = MosaicoField(description="Gin-stand motor load [% of full load] (simulated)")
+    saw_rpm: MosaicoType.float64 = MosaicoField(description="Gin saw speed [rpm] (simulated)")
+    feeder_speed_pct: MosaicoType.float64 = MosaicoField(description="Gin-stand feeder speed [% of full speed] (simulated)")
+    lint_cleaner_rpm: MosaicoType.float64 = MosaicoField(description="Lint-cleaner saw speed [rpm] (simulated)")
+    lint_cleaner_amps: MosaicoType.float64 = MosaicoField(description="Lint-cleaner motor current [A] (simulated)")
+
+
+class GinSimMoisture(Serializable):
+    """SIMULATED moisture and drying signals at 10 Hz (topic /sim/moisture)."""
+
+    seed_cotton_moisture_pct: MosaicoType.float64 = MosaicoField(description="Seed-cotton moisture before the gin stand [%] (simulated)")
+    lint_moisture_pct: MosaicoType.float64 = MosaicoField(description="Lint moisture after lint cleaning [%] (simulated)")
+    dryer_air_temp_f: MosaicoType.float64 = MosaicoField(description="Tower-dryer air temperature [degF] (simulated)")
+
+
+class GinSimPlant(Serializable):
+    """SIMULATED plant-level signals at 10 Hz (topic /sim/plant)."""
+
+    plant_power_kw: MosaicoType.float64 = MosaicoField(description="Plant electrical power [kW] (simulated)")
+    fan_static_inwc: MosaicoType.float64 = MosaicoField(description="Conveying-fan static pressure [in. w.c.] (simulated)")
+    lint_flow_lb_min: MosaicoType.float64 = MosaicoField(description="Lint flow to the press [lb/min] (simulated)")
+    bale_count: MosaicoType.int64 = MosaicoField(description="Cumulative bale counter [bales] (simulated)")
+
+
+class GinSimCameraEvent(Serializable):
+    """SIMULATED plastic-detection camera output and air-knife command at 10 Hz (topic /sim/camera_event).
+    ``camera_frame`` names the REAL USDA gin-camera frame (hand label Plastic) attached to a plastic event."""
+
+    plastic_detected: MosaicoType.bool = MosaicoField(description="Camera flagged plastic in the stream (simulated)")
+    air_knife_fired: MosaicoType.bool = MosaicoField(description="Air knife ejected material (simulated)")
+    camera_frame: Optional[MosaicoType.string] = _opt("Real gin-camera frame of the plastic event, relative to the record "
+                                                      "(camera_frames/<file>); null outside plastic events")
+
+
 TOPIC_SETTINGS = "/gin/settings"
 TOPIC_SEED_COTTON = "/gin/seed_cotton"
 TOPIC_LINT_QUALITY = "/gin/lint_quality"
@@ -163,3 +205,17 @@ TOPIC_PLASTIC_TRIAL = "/gin/plastic_trial"
 TOPIC_CAMERA_LABEL = "/gin/camera/label"
 TOPIC_CAMERA_FRAME = "/gin/camera/frame"
 TOPIC_VIDEO_FRAME = "/video/frame"
+TOPIC_SIM_GIN_STAND = "/sim/gin_stand"
+TOPIC_SIM_MOISTURE = "/sim/moisture"
+TOPIC_SIM_PLANT = "/sim/plant"
+TOPIC_SIM_CAMERA_EVENT = "/sim/camera_event"
+
+# GinSim column -> (topic, class) for ingest / query
+SIM_TOPIC_COLUMNS: dict[str, tuple[str, ...]] = {
+    TOPIC_SIM_GIN_STAND: ("gin_stand_load_pct", "saw_rpm", "feeder_speed_pct", "lint_cleaner_rpm", "lint_cleaner_amps"),
+    TOPIC_SIM_MOISTURE: ("seed_cotton_moisture_pct", "lint_moisture_pct", "dryer_air_temp_f"),
+    TOPIC_SIM_PLANT: ("plant_power_kw", "fan_static_inwc", "lint_flow_lb_min", "bale_count"),
+    TOPIC_SIM_CAMERA_EVENT: ("plastic_detected", "air_knife_fired"),
+}
+SIM_TOPIC_CLASS = {TOPIC_SIM_GIN_STAND: GinSimGinStand, TOPIC_SIM_MOISTURE: GinSimMoisture,
+                   TOPIC_SIM_PLANT: GinSimPlant, TOPIC_SIM_CAMERA_EVENT: GinSimCameraEvent}
