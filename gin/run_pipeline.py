@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """GinWorld end-to-end pipeline runner (docs/GIN.md).
 
-    fetch -> ingest -> export -> curate -> cosmos
+    fetch -> ingest -> simulate -> export -> curate -> cosmos
+
+simulate = GinSim (docs/GIN.md section 7): simulated gin sensor streams FOR ILLUSTRATION, paired with the real
+archival gin footage; every record is flagged synthetic and the copilot labels it SIMULATED.
 
 Each stage is a gin.* package CLI; this script only sequences them, wires env, times them and prints a
 summary (same shape as scripts/run_pipeline.py for the welding demo). Examples::
@@ -27,10 +30,11 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-STAGES = ["fetch", "ingest", "export", "curate", "cosmos"]
+STAGES = ["fetch", "ingest", "simulate", "export", "curate", "cosmos"]
 TITLES = {
     "fetch": "Fetch real public data (USDA gin camera, gin trials, films)",
     "ingest": "Ingest into Mosaico (one sequence per day / lot / run / video)",
+    "simulate": "GinSim: simulated gin sensors (illustration) on real archival footage, into Mosaico",
     "export": "Export curation inputs (videos + class-balanced camera frames)",
     "curate": "Curate (NVIDIA Cosmos Curator: cut / caption / embed / filter)",
     "cosmos": "NVIDIA Cosmos 3: classify frames, describe clips, what-ifs",
@@ -68,7 +72,14 @@ def data_dir() -> Path:
     return config.data_dir()
 
 
-def commands(stage: str, a: argparse.Namespace) -> list[str]:
+def commands(stage: str, a: argparse.Namespace) -> list[list[str]]:
+    one = _command(stage, a)
+    if stage == "simulate":   # the new gin_session records go into Mosaico too
+        return [one, _command("ingest", a)]
+    return [one]
+
+
+def _command(stage: str, a: argparse.Namespace) -> list[str]:
     py = [sys.executable, "-m"]
     if stage == "fetch":
         cmd = py + ["gin.fetch"]
@@ -77,13 +88,15 @@ def commands(stage: str, a: argparse.Namespace) -> list[str]:
         return cmd
     if stage == "ingest":
         return py + ["gin.mosaico", "ingest"] + (["--offline"] if a.offline else [])
+    if stage == "simulate":
+        return py + ["gin.sim", "--sessions", str(a.sim_sessions), "--seconds", str(a.sim_seconds)]
     if stage == "export":
         return py + ["gin.mosaico", "export", "--max-images", str(a.export_images)]
     if stage == "curate":
         return py + ["gin.curate", "--backend", a.backend]
     if stage == "cosmos":
         return py + ["gin.cosmos", "warm", "--limit-images", str(a.limit_images), "--limit-clips", str(a.limit_clips),
-                     "--preset", a.preset]
+                     "--limit-explain", str(a.limit_explain), "--preset", a.preset]
     raise ValueError(stage)
 
 
@@ -99,6 +112,12 @@ def summary_of(stage: str) -> str:
                 k = json.loads(m.read_text()).get("kind", "?")
                 kinds[k] = kinds.get(k, 0) + 1
             return ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())) or "no records"
+        if stage == "simulate":
+            n = ev = 0
+            for m in (d / "generated").glob("SIM_*/meta.json"):
+                n += 1
+                ev += int(json.loads(m.read_text()).get("n_anomalies") or 0)
+            return f"{n} simulated sessions, {ev} anomalies (SIMULATED signals, real footage)"
         if stage == "export":
             ex = d / "export"
             return f"{len(list(ex.glob('*.mp4')))} videos, {len(list(ex.glob('*.json'))) - len(list(ex.glob('*.mp4')))} camera frames"
@@ -120,18 +139,23 @@ def summary_of(stage: str) -> str:
 
 
 def run_stage(i: int, n: int, stage: str, a: argparse.Namespace) -> tuple[int, float]:
-    cmd = commands(stage, a)
-    print(f"\n  [{i}/{n}] {stage.upper():<8} {TITLES[stage]}\n    $ {' '.join(cmd[1:]) if cmd[0] == sys.executable else ' '.join(cmd)}",
-          flush=True)
+    cmds = commands(stage, a)
+    print(f"\n  [{i}/{n}] {stage.upper():<8} {TITLES[stage]}", flush=True)
+    for cmd in cmds:
+        print(f"    $ {' '.join(cmd[1:]) if cmd[0] == sys.executable else ' '.join(cmd)}", flush=True)
     if a.dry_run:
         return 0, 0.0
     t0 = time.time()
-    proc = subprocess.Popen(cmd, cwd=REPO, env=os.environ.copy(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1)
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        print("    │ " + line.rstrip(), flush=True)
-    rc = proc.wait()
+    rc = 0
+    for cmd in cmds:
+        proc = subprocess.Popen(cmd, cwd=REPO, env=os.environ.copy(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, bufsize=1)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print("    │ " + line.rstrip(), flush=True)
+        rc = proc.wait()
+        if rc:
+            break
     dt = time.time() - t0
     mark = "✓" if rc == 0 else "✗"
     print(f"    {mark} {stage}  {dt / 60:4.1f}m  {summary_of(stage) if rc == 0 else f'exit {rc}'}", flush=True)
@@ -155,6 +179,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="frames classified by the Cosmos 3 Reasoner")
     p.add_argument("--limit-clips", type=int, default=int(os.environ.get("GIN_WARM_CLIPS", "24")),
                    help="video clips described by the Cosmos 3 Reasoner")
+    p.add_argument("--limit-explain", type=int, default=int(os.environ.get("GIN_WARM_EXPLAIN", "16")),
+                   help="GinSim anomaly windows explained by the Cosmos 3 Reasoner")
+    p.add_argument("--sim-sessions", type=int, default=int(os.environ.get("GIN_SIM_SESSIONS", "8")),
+                   help="GinSim sessions (simulated signals on real footage)")
+    p.add_argument("--sim-seconds", type=int, default=int(os.environ.get("GIN_SIM_SECONDS", "90")),
+                   help="length of each GinSim session")
     p.add_argument("--preset", default=os.environ.get("COSMOS_GEN_PRESET", "live"), help="Generator preset")
     p.add_argument("--keep-going", action="store_true", help="continue after a failed stage")
     p.add_argument("--dry-run", action="store_true")
@@ -168,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     host, port = os.environ.get("MOSAICO_HOST", "localhost"), int(os.environ.get("MOSAICO_PORT", "6726"))
     if not a.offline and os.environ.get("MOSAICO_OFFLINE", "") in ("1", "true", "yes"):
         a.offline = True
-    if not a.offline and {"ingest", "export"} & set(stages) and not mosaico_up(host, port):
+    if not a.offline and {"ingest", "simulate", "export"} & set(stages) and not mosaico_up(host, port):
         print(f"  mosaicod not reachable at {host}:{port} -> offline mode (records read from generated/)")
         a.offline = True
     if a.offline:

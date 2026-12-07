@@ -1,6 +1,6 @@
 """Build GinWorld records (docs/GIN.md section 2) in ``generated/<sequence_name>/`` and push each to Mosaico.
 
-    python -m gin.mosaico ingest [--offline] [--kinds camera_day,lint_lot,plastic_run,video] [--no-replace]
+    python -m gin.mosaico ingest [--offline] [--kinds camera_day,lint_lot,plastic_run,video,gin_session] [--no-replace]
 
 Two steps, so that ``generated/`` alone is enough for every downstream module:
 
@@ -12,6 +12,11 @@ Two steps, so that ``generated/`` alone is enough for every downstream module:
 Topics: /gin/settings (GinLotSettings), /gin/seed_cotton (SeedCottonSample), /gin/lint_quality (LintQuality),
 /gin/plastic_trial (PlasticTrialResult), /gin/camera/label (GinCameraLabel), /gin/camera/frame (CompressedImage PNG),
 /video/frame (CompressedImage JPEG, decimated to ~2 fps).
+
+``gin_session`` records (GinSim, docs/GIN.md section 7) are written by ``python -m gin.sim``, not built here; ingest
+pushes them: /sim/gin_stand (GinSimGinStand), /sim/moisture (GinSimMoisture), /sim/plant (GinSimPlant),
+/sim/camera_event (GinSimCameraEvent), /video/frame (the real archival excerpt), all 10 Hz SIMULATED signals with
+sequence metadata ``synthetic: true`` and the ground-truth events in ``events_json``.
 
 Time axis: camera days carry the source DATE_TIME (gin-local clock, timezone not stated in the source; encoded as if
 UTC). Tables have no full date (lint lots give day-month only, plastic runs none) and videos no capture time: their
@@ -41,7 +46,7 @@ from gin.config import SOURCES, VIDEO_FILES, attribution, generated_dir, raw_dir
 
 log = logging.getLogger("gin.mosaico.ingest")
 
-KINDS = ("camera_day", "lint_lot", "plastic_run", "video")
+KINDS = ("camera_day", "lint_lot", "plastic_run", "video", "gin_session")
 CAMERA_CLASSES = ("Cotton", "Plastic", "Empty-Tray", "HIE")
 CLASS_COUNT_KEY = {"Cotton": "n_cotton", "Plastic": "n_plastic", "Empty-Tray": "n_empty_tray", "HIE": "n_hand"}
 VIDEO_MAX_W = 1280
@@ -558,6 +563,10 @@ def build(kinds: Iterable[str] = KINDS, gen: Optional[Path] = None, raw: Optiona
             if s:
                 vids.append(s)
         out["video"] = vids
+    if "gin_session" in kinds:      # written by python -m gin.sim (needs the video + camera records above)
+        out["gin_session"] = [p.name for p in record_dirs(gen, ["gin_session"])]
+        if not out["gin_session"]:
+            log.info("no gin_session records (run python -m gin.sim to simulate them)")
     for k, v in out.items():
         log.info("built %d %s record(s)", len(v), k)
     return out
@@ -572,6 +581,9 @@ def _seq_metadata(meta: dict, d: Path, topics: list[tuple[str, str]]) -> dict:
     for f in ("lot.json", "run.json"):
         if (d / f).is_file():
             out["record_json"] = (d / f).read_text()      # exact payload, so online == offline
+    if (d / "events.jsonl").is_file():
+        out["events_json"] = json.dumps([json.loads(x) for x in (d / "events.jsonl").read_text().splitlines()
+                                         if x.strip()])  # ground truth of a GinSim session, exact
     out["topics"] = [{"topic": t, "ontology": o} for t, o in topics]
     return {k: v for k, v in metadata_safe(out).items() if v is not None}
 
@@ -687,19 +699,64 @@ def push_record(d: Path, client, replace: bool = True, video_fps: float = 2.0, j
                         data=(d / r.image).read_bytes(), format=ImageFormat.PNG)))
         return seq
 
-    if kind == "video":
+    def push_video_frames(sw, video: Path, extra: Optional[dict] = None) -> None:
         from mosaico_io.ingest import _iter_jpeg_frames
-        video = d / "video.mp4"
-        topics = [(O.TOPIC_VIDEO_FRAME, "CompressedImage/JPEG")]
         src_fps = float(meta.get("fps") or 25.0)
         every = max(1, round(src_fps / video_fps))
+        tv = sw.topic_create(O.TOPIC_VIDEO_FRAME, {"fps": src_fps / every, "source_fps": src_fps, "format": "jpeg",
+                                                   "every_nth_frame": every, "time_axis": meta["time_axis"],
+                                                   "video": "video.mp4 (full rate in generated/)", **(extra or {})},
+                             CompressedImage)
+        for _k, t_v, jpg in _iter_jpeg_frames(video, every, jpeg_quality):
+            tv.push(Message(timestamp_ns=int(t0 + round(t_v * 1e9)), data=CompressedImage(data=jpg, format=ImageFormat.JPEG)))
+
+    if kind == "video":
+        topics = [(O.TOPIC_VIDEO_FRAME, "CompressedImage/JPEG")]
         with client.sequence_create(sequence_name=seq, metadata=_seq_metadata(meta, d, topics),
                                     on_error=SessionLevelErrorPolicy.Delete) as sw:
-            tv = sw.topic_create(O.TOPIC_VIDEO_FRAME, {"fps": src_fps / every, "source_fps": src_fps, "format": "jpeg",
-                                                       "every_nth_frame": every, "time_axis": meta["time_axis"],
-                                                       "video": "video.mp4 (full rate in generated/)"}, CompressedImage)
-            for _k, t_v, jpg in _iter_jpeg_frames(video, every, jpeg_quality):
-                tv.push(Message(timestamp_ns=int(t0 + round(t_v * 1e9)), data=CompressedImage(data=jpg, format=ImageFormat.JPEG)))
+            push_video_frames(sw, d / "video.mp4")
+        return seq
+
+    if kind == "gin_session":
+        df = pd.read_parquet(d / "signals.parquet")
+        events = [json.loads(x) for x in (d / "events.jsonl").read_text().splitlines() if x.strip()] \
+            if (d / "events.jsonl").is_file() else []
+        hz = int(meta.get("hz") or 10)
+        topics = [(tp, O.SIM_TOPIC_CLASS[tp].__name__) for tp in O.SIM_TOPIC_COLUMNS]
+        video = d / "video.mp4"
+        if video.is_file():
+            topics.append((O.TOPIC_VIDEO_FRAME, "CompressedImage/JPEG"))
+        frame_at = [None] * len(df)                       # camera frame of the plastic event covering each sample
+        tsec = df["t_ns"].to_numpy() / 1e9
+        for ev in events:
+            if ev.get("camera_frame"):
+                for i in range(len(df)):
+                    if ev["t_start"] <= tsec[i] <= ev["t_end"]:
+                        frame_at[i] = ev["camera_frame"]
+        units = {c: (meta.get("calibration") or {}).get(c, {}).get("unit") for c in df.columns if c != "t_ns"}
+        with client.sequence_create(sequence_name=seq, metadata=_seq_metadata(meta, d, topics),
+                                    on_error=SessionLevelErrorPolicy.Delete) as sw:
+            for tp, cols in O.SIM_TOPIC_COLUMNS.items():
+                cls = O.SIM_TOPIC_CLASS[tp]
+                tw = sw.topic_create(tp, {"synthetic": True, "simulator": meta.get("simulator"), "hz": hz,
+                                          "columns": list(cols), "units": {c: units.get(c) for c in cols},
+                                          "time_axis": meta["time_axis"],
+                                          "note": "SIMULATED signals (GinSim), not measurements"}, cls)
+                sub = df[["t_ns", *cols]]
+                for i, row in enumerate(sub.itertuples(index=False)):
+                    vals = row._asdict()
+                    ts = int(t0 + int(vals.pop("t_ns")))
+                    if cls is O.GinSimCameraEvent:
+                        data = cls(plastic_detected=bool(vals["plastic_detected"]),
+                                   air_knife_fired=bool(vals["air_knife_fired"]), camera_frame=frame_at[i])
+                    elif cls is O.GinSimPlant:
+                        data = cls(plant_power_kw=float(vals["plant_power_kw"]), fan_static_inwc=float(vals["fan_static_inwc"]),
+                                   lint_flow_lb_min=float(vals["lint_flow_lb_min"]), bale_count=int(vals["bale_count"]))
+                    else:
+                        data = cls(**{k: float(v) for k, v in vals.items()})
+                    tw.push(Message(timestamp_ns=ts, data=data))
+            if video.is_file():
+                push_video_frames(sw, video, {"archival": True, "note": meta.get("video_note")})
         return seq
 
     raise ValueError(f"unknown kind {kind!r} in {d}")
@@ -733,6 +790,33 @@ def push_all(dirs: list[Path], client, replace: bool = True, video_fps: float = 
             failed.append(d.name)
             log.warning("  ! %s not pushed: %s: %s", d.name, type(e).__name__, str(e)[:300])
     return len(dirs) - len(failed), failed
+
+
+def push_sessions(seqs: Iterable[str], replace: bool = True, video_fps: float = 2.0) -> int:
+    """Push GinSim session records to mosaicod (used by ``python -m gin.sim``). Warns and returns 0 when mosaicod
+    is unreachable (generated/ is complete; ``gin.mosaico ingest --no-build`` pushes them later)."""
+    from mosaico_io.common import connect, host_port
+    import gin.mosaico.ontology  # noqa: F401
+    dirs = [generated_dir() / s for s in seqs if (generated_dir() / s / "meta.json").is_file()]
+    sdk_log = logging.getLogger("mosaicolabs")
+    sdk_log.setLevel(logging.CRITICAL)
+    try:
+        client = connect(timeout=5)
+    except Exception as e:  # noqa: BLE001
+        h, p = host_port()
+        print(f"WARNING: mosaicod unreachable at {h}:{p} ({type(e).__name__}); {len(dirs)} sessions are in generated/ "
+              f"only. Push later with `python -m gin.mosaico ingest --kinds gin_session --no-build`.", file=sys.stderr)
+        return 0
+    finally:
+        sdk_log.setLevel(logging.WARNING)
+    n, failed = push_all(dirs, client, replace=replace, video_fps=video_fps)
+    try:
+        client.close()
+    except Exception:  # noqa: BLE001
+        pass
+    h, p = host_port()
+    print(f"pushed {n}/{len(dirs)} gin sessions to mosaicod {h}:{p}" + (f"; failed: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
 
 
 def main(argv=None) -> int:

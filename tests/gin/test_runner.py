@@ -16,7 +16,8 @@ def test_dry_run_lists_every_stage_in_order(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     out = r.stdout
     order = [out.index(s) for s in ("gin.fetch --max-images 12", "gin.mosaico ingest --offline",
-                                    "gin.mosaico export", "gin.curate --backend lite", "gin.cosmos warm")]
+                                    "gin.sim --sessions 8", "gin.mosaico export", "gin.curate --backend lite",
+                                    "gin.cosmos warm")]
     assert order == sorted(order)
 
 

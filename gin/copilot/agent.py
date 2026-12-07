@@ -18,7 +18,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
-from .data import CLASS_LABEL, CLASSES, LINT_METRICS, PLASTIC_GROUPS, GinData, clean_json, norm_class
+from .data import (ANOMALY_TYPES, CLASS_LABEL, CLASSES, LINT_METRICS, PLASTIC_GROUPS, SIM_NOTE, GinData, anomaly_info,
+                   clean_json, norm_class, signal_info)
 
 log = logging.getLogger("gin.copilot.agent")
 
@@ -39,9 +40,15 @@ SM stick machine / CC 6-cylinder cleaner x plastic type x size, % plastic remove
 ginning rate and moisture were measured in only a few runs (the tool reports how many).
 - Films and clips: USDA 1919 film, USDA NRCS 2020 harvest/module-building clips, Hoefler 1948 film \
 (CC BY-NC-ND: internal only).
+- GinSim sessions (SIM_*): SIMULATED gin sensor streams for illustration (gin-stand load, saw rpm, moisture, lint \
+flow, plant power, lint-cleaner amps...), calibrated to published USDA ranges where they exist, with ground-truth \
+anomaly windows (gin_stand_choke, high_moisture, over_drying, plastic_contamination, idle_running, \
+lint_cleaner_overload). Each session is paired with an excerpt of REAL archival footage that was NOT recorded with \
+those signals; plastic events carry a REAL USDA gin-camera Plastic frame (also not captured at that moment).
 - Cosmos 3 results (cache): classify (camera frames), describe (video clips), what-if (generated video from a \
-real frame). Each carries a `source`: cosmos3-local / nim (real model output), cache (copy of an earlier result; \
-see origin), heuristic-fallback or placeholder (NOT model results).
+real frame), explain (an anomaly window of a GinSim session: what happened, what to check). Each carries a \
+`source`: cosmos3-local / nim (real model output), cache (copy of an earlier result; see origin), \
+heuristic-fallback or placeholder (NOT model results).
 
 Rules - follow them strictly:
 - Only state numbers a tool returned, with the n behind each (lots, runs, frames). Never invent data, and do not \
@@ -51,7 +58,11 @@ not a finding.
 - Always name the source of a Cosmos result. Never present a heuristic-fallback or placeholder as Cosmos 3. If \
 there are no Cosmos results or no eval yet, say so plainly.
 - For seed-cotton loss questions always give the caveat from plastic_stats (measured in few runs, one condition).
-- Use show_item to open the tab you are talking about (camera frames by class/day, videos, trials).
+- Every number from a GinSim session is SIMULATED: say "simulated" whenever you quote one, never present it as a \
+measurement, and never mix it with the real USDA statistics. Say the footage is real archival film that was not \
+recorded with the signals. Use show_session to open the Gin replay at the moment you are talking about.
+- Use show_item to open the tab you are talking about (camera frames by class/day, videos, trials); show_session \
+for a GinSim session in the Gin replay.
 - Short markdown: lead with the answer, then the evidence (small table or bullets). No preamble."""
 
 
@@ -108,6 +119,28 @@ TOOL_SPECS: list[dict] = [
      "input_schema": {"type": "object", "properties": {
          "sequence": {"type": "string", "description": "VID_USDA1919, VID_HOEFLER1948, VID_NRCS_1119... or '1919', '1948', 'NRCS 1119'"}},
          "required": ["sequence"]}},
+    {"name": "list_sessions",
+     "description": "GinSim sessions (SIMULATED gin signals paired with real archival footage): name, scenario, "
+                    "duration, the real video used, anomaly counts by type, how many anomalies have a Cosmos 3 explanation.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "session_anomalies",
+     "description": "Ground-truth anomaly windows of GinSim sessions (SIMULATED signals), filtered by session and/or type, "
+                    "with the simulated signal values in each window vs the rest of the session.",
+     "input_schema": {"type": "object", "properties": {
+         "seq": {"type": "string", "description": "session, e.g. SIM_03_VID_USDA1919, SIM_03 or 3"},
+         "type": {"type": "string", "enum": list(ANOMALY_TYPES)}}}},
+    {"name": "explain_anomaly",
+     "description": "One anomaly of a GinSim session: ground-truth note, simulated signal values in the window, the "
+                    "Cosmos 3 explanation(s) with their source, and for plastic events the real USDA camera frame.",
+     "input_schema": {"type": "object", "properties": {
+         "seq": {"type": "string", "description": "session, e.g. SIM_03_VID_USDA1919, SIM_03 or 3"},
+         "event": {"type": "integer", "description": "event index in the session (0-based, as session_anomalies lists)"}},
+         "required": ["seq", "event"]}},
+    {"name": "show_session",
+     "description": "Open the Gin replay tab on a GinSim session, optionally at time t (seconds from the session start).",
+     "input_schema": {"type": "object", "properties": {
+         "seq": {"type": "string"}, "t": {"type": "number", "description": "seconds from the session start"}},
+         "required": ["seq"]}},
     {"name": "data_sources",
      "description": "Every dataset with authors, licence, link, internal-only flag and how many records are loaded.",
      "input_schema": {"type": "object", "properties": {}}},
@@ -115,7 +148,7 @@ TOOL_SPECS: list[dict] = [
      "description": "Open a tab of the app on an item: camera (optionally filtered by class/day), videos (optionally one "
                     "sequence), trials (lint or plastic), flow (How it works).",
      "input_schema": {"type": "object", "properties": {
-         "tab": {"type": "string", "enum": ["flow", "camera", "videos", "trials"]},
+         "tab": {"type": "string", "enum": ["flow", "replay", "camera", "videos", "trials"]},
          "cls": _CLS, "day": {"type": "string"}, "sequence": {"type": "string"},
          "trial": {"type": "string", "enum": ["lint", "plastic"]}},
          "required": ["tab"]}},
@@ -141,6 +174,7 @@ def validate_input(name: str, args: Any) -> str | None:
             continue
         typ = p.get("type")
         ok = {"string": isinstance(v, str), "integer": isinstance(v, int) and not isinstance(v, bool),
+              "number": isinstance(v, (int, float)) and not isinstance(v, bool),
               "boolean": isinstance(v, bool), "array": isinstance(v, list)}.get(typ, True)
         if not ok:
             return f"field '{k}' must be {typ}"
@@ -360,10 +394,97 @@ class Toolbox:
         if day:
             ui["day"] = day.replace("CAM_", "")
         if sequence:
-            ui["sequence"] = resolve_video(self.data, sequence) if tab == "videos" else sequence
+            ui["sequence"] = (resolve_video(self.data, sequence) if tab == "videos" else
+                              self.data.resolve_session(sequence) if tab == "replay" else sequence)
         if trial:
             ui["trial"] = trial
         return {"result": {"shown": ui}, "ui": [ui]}
+
+
+    # ------------------------------------------------------------ GinSim sessions (SIMULATED signals)
+    def t_list_sessions(self, ctx: dict) -> dict:
+        ss = self.data.sessions()
+        res = [{"sequence_name": s["sequence_name"], "scenario": s.get("scenario"), "duration_s": s.get("duration_s"),
+                "real_video": s.get("video_seq"), "video_t0_s": s.get("video_t0_s"), "playable": bool(s.get("video_url")),
+                "anomalies": s["anomaly_counts"], "explained_by_cosmos3": s["n_explained_model"],
+                "explanations_any_source": s["n_explained"], "fixture": bool(s.get("fixture"))} for s in ss]
+        rows = [{"seq": r["sequence_name"], "scenario": r["scenario"] or "", "dur": f"{r['duration_s']:g} s" if r["duration_s"] else "—",
+                 "video": r["real_video"] or "no footage",
+                 "anom": ", ".join(f"{anomaly_info(k)['label']} ×{v}" for k, v in r["anomalies"].items()) or "none"} for r in res]
+        return {"result": {"simulated": True, "note": SIM_NOTE, "sessions": res},
+                "cards": [{"type": "table", "title": f"{len(res)} GinSim sessions · SIMULATED signals, real archival footage",
+                           "columns": [{"k": "seq", "l": "Session"}, {"k": "scenario", "l": "Scenario"}, {"k": "dur", "l": "Length"},
+                                       {"k": "video", "l": "Real footage"}, {"k": "anom", "l": "Anomalies"}],
+                           "rows": rows, "note": SIM_NOTE}] if res else []}
+
+    def _event_brief(self, seq: str, e: dict) -> dict:
+        return {"sequence_name": seq, "index": e["index"], "type": e.get("type"), "label": e["label"],
+                "t_start": e.get("t_start"), "t_end": e.get("t_end"), "severity": e.get("severity"),
+                "signals": e.get("signals"), "ground_truth_note": e.get("note"),
+                "simulated_signal_stats": e.get("signal_stats") or {},
+                "has_real_camera_frame": bool((e.get("camera_frame_info") or {}).get("url")),
+                "explanations": [{"source": r["source"], "label": r["label"], "is_model": r["is_model"]}
+                                 for r in e.get("explanations") or []]}
+
+    def t_session_anomalies(self, ctx: dict, seq: str | None = None, type: str | None = None) -> dict:  # noqa: A002
+        seqs = [self.data.resolve_session(seq)] if seq else self.data.session_names()
+        evs = []
+        for sq in seqs:
+            for e in self.data.session(sq)["events"]:
+                if not type or e.get("type") == type:
+                    evs.append(self._event_brief(sq, e))
+        rows = [{"seq": e["sequence_name"], "i": e["index"], "type": e["label"],
+                 "win": f"{_f(e['t_start'])}–{_f(e['t_end'])} s", "sev": e.get("severity") or "—",
+                 "cosmos": ", ".join(x["label"] for x in e["explanations"]) or "not explained yet"} for e in evs]
+        title = (f"{len(evs)} {anomaly_info(type)['label'].lower() if type else 'anomaly'} window{'s' if len(evs) != 1 else ''}"
+                 f"{' in ' + seqs[0] if seq else f' in {len(seqs)} sessions'} · SIMULATED signals")
+        cards = [{"type": "table", "title": title, "columns": [
+            {"k": "seq", "l": "Session"}, {"k": "i", "l": "#"}, {"k": "type", "l": "Anomaly"},
+            {"k": "win", "l": "Window"}, {"k": "sev", "l": "Severity"}, {"k": "cosmos", "l": "Cosmos 3 explain"}],
+            "rows": rows, "note": "Ground truth from GinSim events.jsonl; signals simulated."}] if evs else []
+        real = [f for f in (self._frame_of(e) for e in evs) if f and f.get("url")]
+        frames = [{"id": f.get("image"), "url": f["url"], "day": f.get("day"), "time": f.get("time"),
+                   "hand": f.get("hand") or "plastic", "usda": f.get("usda"), "usda_raw": f.get("usda_raw"), "cosmos": None}
+                  for f in real]
+        if frames:
+            cards.append({"type": "frames", "title": f"Real USDA gin-camera frames (hand label Plastic) attached to these events · "
+                                                     "not captured with the simulated signals", "frames": frames, "total": len(frames)})
+        return {"result": {"simulated": True, "note": SIM_NOTE, "sessions_searched": len(seqs), "events": evs}, "cards": cards}
+
+    def _frame_of(self, ev: dict) -> dict | None:
+        if not ev.get("has_real_camera_frame"):
+            return None
+        e = self.data.session(ev["sequence_name"])["events"][ev["index"]]
+        return e.get("camera_frame_info")
+
+    def t_explain_anomaly(self, ctx: dict, seq: str, event: int) -> dict:
+        sq = self.data.resolve_session(seq)
+        d = self.data.session(sq)
+        if not 0 <= int(event) < len(d["events"]):
+            raise LookupError(f"{sq} has {len(d['events'])} events (index 0-{len(d['events']) - 1})")
+        e = d["events"][int(event)]
+        exps = [{k: r.get(k) for k in ("source", "origin", "label", "is_model", "placeholder", "text", "cause",
+                                         "operator_check", "visible_in_footage", "confidence", "latency_s", "model", "error")}
+                for r in e.get("explanations") or []]
+        cf = e.get("camera_frame_info")
+        res = {**self._event_brief(sq, e), "simulated": True, "note": SIM_NOTE, "video_note": d["video_note"],
+               "real_video": d.get("video_seq"), "explanations": exps,
+               "real_camera_frame": ({k: cf.get(k) for k in ("image", "url", "hand", "usda", "day", "note")} if cf else None)}
+        ctx["last_session"] = sq
+        card = {"type": "event", "sequence_name": sq, "event": {k: e.get(k) for k in (
+            "index", "type", "label", "color", "t_start", "t_end", "severity", "note", "signal_stats", "signals")},
+            "explanations": e.get("explanations") or [], "camera_frame": cf, "video_note": d["video_note"]}
+        return {"result": res, "cards": [card]}
+
+    def t_show_session(self, ctx: dict, seq: str, t: float | None = None) -> dict:
+        sq = self.data.resolve_session(seq)
+        ui = {"action": "show", "tab": "replay", "sequence": sq, **({"t": float(t)} if t is not None else {})}
+        ctx["last_session"] = sq
+        return {"result": {"shown": ui}, "ui": [ui]}
+
+
+def _f(v: Any, d: int = 1) -> str:
+    return "?" if v is None else f"{float(v):.{d}f}"
 
 
 def _count(it) -> dict:
@@ -405,6 +526,15 @@ def _summary(name: str, out: dict) -> str:
         return f"{len(r.get('sources') or [])} sources"
     if name == "show_item":
         return f"opened {(r.get('shown') or {}).get('tab')}"
+    if name == "list_sessions":
+        return f"{len(r.get('sessions') or [])} sessions (simulated)"
+    if name == "session_anomalies":
+        return f"{len(r.get('events') or [])} anomalies (simulated)"
+    if name == "explain_anomaly":
+        return f"{r.get('sequence_name')} #{r.get('index')} · {len(r.get('explanations') or [])} explanations"
+    if name == "show_session":
+        sh = r.get("shown") or {}
+        return f"opened replay {sh.get('sequence')}" + (f" @ {sh['t']:.1f} s" if sh.get("t") is not None else "")
     return "ok"
 
 
@@ -453,6 +583,17 @@ def demo_prompts(data: GinData) -> list[dict]:
     """The suggested prompts, each answerable from the loaded data (the scripted agent answers all of them)."""
     kc = data.kind_counts()
     out = []
+    if kc.get("gin_session"):
+        evs = [e for s in data.sessions() for e in s["events_brief"]]
+        types = [e["type"] for e in evs]
+        first = "gin_stand_choke" if "gin_stand_choke" in types else (types[0] if types else None)
+        if first:
+            lab = anomaly_info(first)["label"].lower()
+            out.append({"label": f"Show the {lab} and what caused it" if first != "gin_stand_choke"
+                        else "Show the gin-stand choke and what caused it",
+                        "hint": "Gin replay · SIMULATED signals · Cosmos 3 explain"})
+        out.append({"label": "Which sessions had plastic contamination?" if "plastic_contamination" in types
+                    else "Which GinSim sessions had anomalies?", "hint": "GinSim ground truth · real USDA frame"})
     if kc.get("camera_day"):
         out.append({"label": "How well does Cosmos 3 spot plastic on the gin camera, vs the USDA model?",
                     "hint": "Cosmos 3 eval · confusion matrix"})
@@ -496,8 +637,50 @@ class ScriptedAgent(BaseAgent):
         super().__init__(toolbox)
         self.delay = float(os.environ.get("COPILOT_SCRIPT_DELAY", "0.008")) if delay is None else delay
 
+    _SESSION_Q = re.compile(r"\bsessions?\b|replay|chok|ginsim|simulat|anomal|over.?dr|idle.?run|overload|"
+                            r"high.?moisture|air.?knife|what caused|\bsim[_ ]?\d+")
+    _TYPE_Q = (("gin_stand_choke", r"chok"), ("plastic_contamination", r"plastic"), ("high_moisture", r"high.?moisture|\bwet\b"),
+               ("over_drying", r"over.?dr|too dry"), ("idle_running", r"idle"), ("lint_cleaner_overload", r"overload|lint.?cleaner"))
+
+    def session_route(self, t: str, ctx: dict) -> list[tuple[str, dict]]:
+        data = self.tb.data
+        ss = data.sessions()
+        if not ss:
+            return [("list_sessions", {})]
+        typ = next((k for k, pat in self._TYPE_Q if re.search(pat, t)), None)
+        m = re.search(r"\bsim[_ ]?0*(\d+)|session\s+#?0*(\d+)", t)
+        seq = None
+        if m:
+            try:
+                seq = data.resolve_session(m.group(1) or m.group(2))
+            except LookupError:
+                seq = None
+        if re.search(r"\bwhich\b|\blist\b|how many|\ball\b|any session", t):
+            if typ or seq or re.search(r"anomal|event|problem|fault", t):
+                plan = [("session_anomalies", {k: v for k, v in (("type", typ), ("seq", seq)) if v})]
+                hit = next(((x["sequence_name"], e) for x in ss if not seq or x["sequence_name"] == seq
+                            for e in x["events_brief"] if not typ or e["type"] == typ), None)
+                if hit:
+                    plan.append(("show_session", {"seq": hit[0], "t": round(max(0.0, float(hit[1].get("t_start") or 0) - 2.0), 1)}))
+                return plan
+            return [("list_sessions", {}), ("show_item", {"tab": "replay"})]
+        if typ or re.search(r"what caused|explain|why|cause", t):
+            cands = [(s["sequence_name"], e) for s in ss if not seq or s["sequence_name"] == seq for e in s["events_brief"]
+                     if not typ or e["type"] == typ]
+            if not cands:
+                return [("session_anomalies", {k: v for k, v in (("type", typ), ("seq", seq)) if v})]
+            explained = {s["sequence_name"]: s["n_explained_model"] for s in ss}
+            sq, e = sorted(cands, key=lambda c: -explained.get(c[0], 0))[0] if not seq else cands[0]
+            t0 = round(max(0.0, float(e.get("t_start") or 0) - 3.0), 1)
+            return [("explain_anomaly", {"seq": sq, "event": e["index"]}), ("show_session", {"seq": sq, "t": t0})]
+        if seq:
+            return [("session_anomalies", {"seq": seq}), ("show_session", {"seq": seq})]
+        return [("list_sessions", {}), ("show_item", {"tab": "replay"})]
+
     def route(self, text: str, ctx: dict) -> list[tuple[str, dict]]:
         t = text.lower()
+        if self._SESSION_Q.search(t):
+            return self.session_route(t, ctx)
         cls = next((c for c, pat in (("plastic", r"plastic"), ("empty_tray", r"empty"), ("hand", r"\bhands?\b|hand in view|\bhie\b"),
                                      ("cotton", r"cotton frames|clean cotton|frames? of cotton")) if re.search(pat, t)), None)
         day = re.search(r"(20\d\d-\d\d-\d\d)", t)
@@ -581,6 +764,13 @@ class ScriptedAgent(BaseAgent):
                 return f"I couldn't run **{name}**: {(out.get('result') or {}).get('error')}."
         by = {n: o.get("result") or {} for n, _, o in results}
         parts: list[str] = []
+        if "list_sessions" in by:
+            parts.append(_narrate_sessions(by["list_sessions"]))
+        if "session_anomalies" in by:
+            a = next(a for n, a, _ in results if n == "session_anomalies")
+            parts.append(_narrate_anomalies(by["session_anomalies"], a))
+        if "explain_anomaly" in by:
+            parts.append(_narrate_explain(by["explain_anomaly"]))
         if "cosmos_eval" in by:
             parts.append(_narrate_eval(by["cosmos_eval"]))
         if "search_frames" in by:
@@ -606,6 +796,106 @@ class ScriptedAgent(BaseAgent):
 
 def _pct(v: Any, d: int = 1) -> str:
     return "n/a" if v is None else f"{100 * float(v):.{d}f} %"
+
+
+# ------------------------------------------------------------------------------- GinSim narration (SIMULATED numbers)
+_SIM_FOOT = ("_All signal values here are **simulated** (GinSim, for illustration); the footage in the Gin replay is real "
+             "archival film that was **not** recorded with these signals._")
+
+
+def _stat_line(col: str, st: dict) -> str:
+    info = signal_info(col)
+    d, u = info["d"], f" {info['unit']}" if info["unit"] else ""
+    if info.get("binary"):
+        return f"- {info['label']}: {'on' if (st.get('max') or 0) >= 1 else 'off'} in the window (simulated)"
+    base = st.get("baseline_mean")
+    up = base is None or (st.get("mean") is not None and st["mean"] >= base)
+    v = st.get("max") if up else st.get("min")
+    return (f"- {info['label']}: {'peaks at' if up else 'drops to'} **{v:.{d}f}{u}** (simulated)"
+            + (f", vs a mean of {base:.{d}f}{u} in the rest of the session" if base is not None else ""))
+
+
+def _explain_label(x: dict) -> str:
+    return x.get("label") or x.get("source") or "unknown source"
+
+
+def _narrate_sessions(r: dict) -> str:
+    ss = r.get("sessions") or []
+    if not ss:
+        return ("**No GinSim sessions are loaded** (generated/ has no SIM_* records yet), so there is no replay to show. "
+                "`python -m gin.sim` writes them (simulated signals paired with the real video records).")
+    lines = [f"**{len(ss)} GinSim session{'s' if len(ss) != 1 else ''}** — **simulated** signals, each paired with real archival footage:"]
+    for x in ss:
+        an = ", ".join(f"{anomaly_info(k)['label']} ×{v}" for k, v in (x.get("anomalies") or {}).items()) or "no anomalies"
+        lines.append(f"- `{x['sequence_name']}` ({_f(x.get('duration_s'), 0)} s, footage {x.get('real_video') or 'none'}): "
+                     f"{x.get('scenario') or ''} · {an} · {x.get('explained_by_cosmos3', 0)} explained by Cosmos 3")
+    lines.append("\n" + _SIM_FOOT)
+    return "\n".join(lines)
+
+
+def _narrate_anomalies(r: dict, a: dict) -> str:
+    evs = r.get("events") or []
+    what = anomaly_info(a["type"])["label"].lower() if a.get("type") else "anomaly"
+    where = f"in `{a['seq']}`" if a.get("seq") else f"in the {r.get('sessions_searched', 0)} loaded GinSim sessions"
+    if not evs:
+        return f"**No {what} window** {where}. The GinSim ground truth has none, so there is nothing to show."
+    seqs = list(dict.fromkeys(e["sequence_name"] for e in evs))
+    if a.get("type") and not a.get("seq"):
+        head = (f"**{len(seqs)} session{'s' if len(seqs) != 1 else ''} had {what}** ({len(evs)} window{'s' if len(evs) != 1 else ''}, "
+                f"GinSim ground truth on **simulated** signals): " + ", ".join(f"`{s}`" for s in seqs) + ".")
+    else:
+        head = f"**{len(evs)} {what} window{'s' if len(evs) != 1 else ''}** {where} (GinSim ground truth on **simulated** signals):"
+    lines = [head]
+    for e in evs:
+        exps = e.get("explanations") or []
+        model = [x for x in exps if x.get("is_model")]
+        ex = (f"Cosmos 3 explanation ({_explain_label(model[0])})" if model else
+              f"no Cosmos 3 explanation, only {_explain_label(exps[0])}" if exps else "not explained by Cosmos 3 yet")
+        lines.append(f"- `{e['sequence_name']}` #{e['index']} {e['label']} at {_f(e.get('t_start'))}–{_f(e.get('t_end'))} s"
+                     f" (severity {e.get('severity') or 'n/a'}): {e.get('ground_truth_note') or ''} · {ex}"
+                     + (" · real USDA camera frame attached" if e.get("has_real_camera_frame") else ""))
+    if any(e.get("has_real_camera_frame") for e in evs):
+        lines.append("\nThe camera frame at each plastic event is a **real USDA gin-camera image** hand-labelled Plastic, "
+                     "attached for illustration — it was not taken at that moment.")
+    lines.append("\n" + _SIM_FOOT)
+    return "\n".join(lines)
+
+
+def _narrate_explain(r: dict) -> str:
+    lines = [f"**{r.get('label')} in `{r.get('sequence_name')}` at {_f(r.get('t_start'))}–{_f(r.get('t_end'))} s** "
+             f"(event #{r.get('index')}, severity {r.get('severity') or 'n/a'}) — the replay is open at that moment."]
+    if r.get("ground_truth_note"):
+        lines.append(f"\n**What GinSim injected (ground truth):** {r['ground_truth_note']}")
+    st = r.get("simulated_signal_stats") or {}
+    if st:
+        lines.append("\n**Simulated signals in the window:**")
+        lines += [_stat_line(c, v) for c, v in st.items()]
+    exps = r.get("explanations") or []
+    model = [x for x in exps if x.get("is_model")]
+    if model:
+        x = model[0]
+        lines.append(f"\n**Cosmos 3 explanation** [{_explain_label(x)}]: {x.get('text') or '(no text in the result)'}")
+        if x.get("cause"):
+            lines.append(f"- Likely cause: {x['cause'] if isinstance(x['cause'], str) else '; '.join(map(str, x['cause']))}")
+        if x.get("operator_check"):
+            oc = x["operator_check"]
+            lines.append(f"- What to check: {oc if isinstance(oc, str) else '; '.join(map(str, oc))}")
+    else:
+        lines.append("\n**No Cosmos 3 explanation for this window yet**"
+                     + (f"; the cache only holds {', '.join(_explain_label(x) for x in exps)}"
+                        + (f": \"{exps[0]['text']}\" (not a Cosmos 3 result)" if exps[0].get("text") else "") if exps else
+                        " (`gin.cosmos warm --limit-explain` has not reached it)") + ".")
+    lines.append("\n**What caused it:** in this simulation, GinSim injected the anomaly "
+                 + ("described in the ground-truth note" if r.get("ground_truth_note") else f"of type {r.get('type')}")
+                 + " and the simulated signals follow from it. "
+                 + ("The Cosmos 3 explanation above is the model's reading of the real footage plus the simulated signal "
+                    "summary. " if model else "")
+                 + "A real root cause at a gin would need real sensor data.")
+    cf = r.get("real_camera_frame")
+    if cf and cf.get("url"):
+        lines.append(f"\nAttached: a **real USDA gin-camera frame** ({cf.get('image')}, hand label Plastic) — {cf.get('note') or ''}")
+    lines.append("\n" + _SIM_FOOT)
+    return "\n".join(lines)
 
 
 def _narrate_eval(r: dict) -> str:

@@ -180,6 +180,12 @@ NVIDIA Cosmos 3 → Gin Copilot**. The data contract and every source are in **[
 | USDA NRCS, 2020 | 1080p clips of module builders at a Texas cotton harvest | public domain |
 | Hoefler film, 1948 | "Cotton Picking and Ginning" | CC BY-NC-ND: **internal use only** |
 
+No public gin sensor recording exists, so **GinSim** (`gin/sim.py`, docs/GIN.md section 7) adds simulated gin
+sensor streams **for illustration**: gin-stand load, saw speed, moisture, lint flow, plant power and more at 10 Hz,
+calibrated to the USDA trial ranges, with six anomaly types (choke, high moisture, over-drying, plastic, idle running,
+lint-cleaner overload). They are paired with real archival gin footage in the copilot's **Gin replay** tab, and
+every simulated value is labelled SIMULATED.
+
 On Runpod, set `DEMO=gin` in `.env` (everything else is the same as the welding demo):
 
 ```bash

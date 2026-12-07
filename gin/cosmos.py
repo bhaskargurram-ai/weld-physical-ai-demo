@@ -1,13 +1,18 @@
 """GinWorld Cosmos 3 warm-cache (docs/GIN.md section 5).
 
-    python -m gin.cosmos warm [--curated DIR] [--limit-images N] [--limit-clips N] [--preset live]
-                              [--no-classify] [--no-describe] [--no-generate] [--no-transfer] [--think] [--dry-run]
+    python -m gin.cosmos warm [--curated DIR] [--limit-images N] [--limit-clips N] [--limit-explain N] [--preset live]
+                              [--no-classify] [--no-describe] [--no-explain] [--no-generate] [--no-transfer]
+                              [--think] [--dry-run]
 
 Runs through the shared ``worldmodels`` package (after ``gin.config.use_gin_data_dir()``, so its cache lands in
 ``gin/data/cache/worldmodels``):
 
 * classify  the kept gin-camera frames (class-balanced) with the Cosmos 3 Reasoner -> strict JSON class
 * describe  the kept video clips (balanced across videos) -> cotton-chain step, equipment, safety notes
+* explain   each GinSim anomaly window (docs/GIN.md section 7): the Reasoner gets the curated session clip that
+            overlaps the window (real archival footage) + a compact summary of the SIMULATED signals in the window and
+            their baseline, and answers ``{what_happened, likely_cause, operator_checks[], confidence, note}``
+            (``kind: "explain"``; round-robin over anomaly types, ``--limit-explain`` default 16)
 * what-if   Cosmos 3 Generator image2video from real frames (gin.prompts.WHAT_IF_JOBS)
 * transfer  Cosmos 3 Transfer (edge control computed from a real archive clip) (gin.prompts.TRANSFER_JOBS)
 
@@ -30,7 +35,8 @@ from typing import Any, Callable, Optional
 
 from gin import config
 from gin.prompts import (CLASSES, PROMPT_VERSION, TRANSFER_JOBS, WHAT_IF_JOBS, GinParseError, classify_messages,
-                         describe_messages, gin_scene_prompt, norm_class, parse_classification, parse_description)
+                         describe_messages, explain_messages, gin_scene_prompt, norm_class, parse_classification,
+                         parse_description, parse_explanation)
 
 REAL_SOURCES = ("cosmos3-local", "nim")
 
@@ -104,9 +110,11 @@ def select_frames(rows: list[dict], limit: Optional[int]) -> list[dict]:
 
 
 def select_clips(rows: list[dict], limit: Optional[int]) -> list[dict]:
-    """Kept video clips, balanced across source videos."""
+    """Kept video clips, balanced across source videos. GinSim session clips are excluded: their footage is an
+    excerpt of the same films (described through the film records); sessions get ``explain`` jobs instead."""
     groups: dict[Any, list[dict]] = defaultdict(list)
-    for r in sorted((r for r in rows if r.get("kept") and r.get("media_type") == "video"),
+    for r in sorted((r for r in rows if r.get("kept") and r.get("media_type") == "video"
+                     and r.get("kind") != "gin_session"),
                     key=lambda r: (r.get("t0_s") or 0, r["clip_id"])):
         groups[r.get("sequence_name")].append(r)
     if limit is not None and limit >= 0:
@@ -186,6 +194,112 @@ def describe_clip(row: dict, path: Path, think: bool = False) -> dict:
                             None, parse_description, think)
     out.update({"sequence_name": row.get("sequence_name"), "t0_s": row.get("t0_s"), "t1_s": row.get("t1_s"),
                 "data_source": (row.get("source") or {}).get("id")})
+    return out
+
+
+# ------------------------------------------------------------------ explain (GinSim anomaly windows)
+SUMMARY_SIGNALS = ("gin_stand_load_pct", "saw_rpm", "feeder_speed_pct", "seed_cotton_moisture_pct", "lint_moisture_pct",
+                   "dryer_air_temp_f", "lint_cleaner_rpm", "lint_cleaner_amps", "fan_static_inwc", "plant_power_kw",
+                   "lint_flow_lb_min")
+
+
+def _r(v: float, nd: int = 2) -> float:
+    return round(float(v), nd)
+
+
+def window_summary(signals, events: list[dict], event: dict, pre_s: float = 15.0) -> dict:
+    """Compact summary of one anomaly window: for every analog signal the baseline (mean of the ``pre_s`` seconds
+    before the window outside any anomaly window; else every sample outside all windows) and the window
+    min/mean/max with the time of the largest deviation; camera / air-knife flags as counts + times.
+    The same signals are summarised for every window type (the anomaly type is not given away)."""
+    import numpy as np
+
+    t = signals["t_ns"].to_numpy(dtype="float64") / 1e9
+    a, b = float(event["t_start"]), float(event["t_end"])
+    inside = (t >= a) & (t <= b)
+    in_any = np.zeros(len(t), dtype=bool)
+    for e in events:
+        in_any |= (t >= float(e["t_start"])) & (t <= float(e["t_end"]))
+    base = (t >= a - pre_s) & (t < a) & ~in_any
+    label = f"mean of the {min(pre_s, a):.0f} s before the window"
+    if base.sum() < 20:
+        base = ~in_any
+        label = "mean of all samples outside the anomaly windows"
+    if base.sum() == 0:
+        base = ~inside
+        label = "mean of all samples outside this window"
+    out: dict[str, Any] = {"t_start": _r(a, 1), "t_end": _r(b, 1), "duration_s": _r(b - a, 1), "baseline_window": label,
+                           "signals": {}, "flags": {}, "synthetic": True}
+    for c in SUMMARY_SIGNALS:
+        if c not in signals or not inside.any():
+            continue
+        v = signals[c].to_numpy(dtype="float64")
+        bl = float(v[base].mean()) if base.any() else float("nan")
+        w = v[inside]
+        k = int(np.argmax(np.abs(w - bl))) if bl == bl else int(np.argmax(w))
+        out["signals"][c] = {"baseline": _r(bl), "window_min": _r(w.min()), "window_mean": _r(w.mean()),
+                             "window_max": _r(w.max()), "t_extreme": _r(t[inside][k], 1)}
+    for c in ("plastic_detected", "air_knife_fired"):
+        if c in signals and inside.any():
+            v = signals[c].to_numpy()
+            rises = [i for i in range(1, len(v)) if v[i] and not v[i - 1] and inside[i]]
+            out["flags"][c] = (f"{len(rises)} pulse(s) in the window at {', '.join(f'{t[i]:.1f} s' for i in rises)}"
+                               if rises else "no pulse in the window")
+    return out
+
+
+def overlapping_clip(rows: list[dict], seq: str, a: float, b: float) -> Optional[dict]:
+    """The kept curated clip of session ``seq`` with the largest overlap with [a, b] (session seconds)."""
+    best, best_ov = None, 0.0
+    for r in rows:
+        if not (r.get("kept") and r.get("media_type") == "video" and r.get("sequence_name") == seq):
+            continue
+        ov = min(b, float(r.get("t1_s") or 0)) - max(a, float(r.get("t0_s") or 0))
+        if ov > best_ov + 1e-6:
+            best, best_ov = r, ov
+    return best
+
+
+def select_explain_jobs(rows: list[dict], limit: Optional[int], log: Callable[[str], None] = print) -> list[dict]:
+    """One job per GinSim anomaly window (round-robin over anomaly types): {session, event, events, signals, row}."""
+    try:
+        from gin.mosaico.query import get_session, sessions
+        seqs = [r["sequence_name"] for r in sessions()]
+    except Exception as e:  # noqa: BLE001
+        log(f"! explain: cannot list GinSim sessions ({type(e).__name__}: {e})")
+        return []
+    groups: dict[Any, list[dict]] = defaultdict(list)
+    for seq in sorted(seqs):
+        try:
+            g = get_session(seq)
+        except Exception as e:  # noqa: BLE001
+            log(f"! explain: {seq}: {type(e).__name__}: {e}")
+            continue
+        for ev in sorted(g["events"], key=lambda e: e["t_start"]):
+            groups[ev.get("type")].append({"session": g, "event": ev, "row": overlapping_clip(
+                rows, seq, float(ev["t_start"]), float(ev["t_end"]))})
+    return _round_robin(groups, limit)
+
+
+def explain_window(job: dict, path: Path, think: bool = False) -> dict:
+    g, ev, row = job["session"], job["event"], job["row"]
+    m = g["meta"]
+    summary = window_summary(g["signals"], g["events"], ev)
+    vs = m.get("video_source") if isinstance(m.get("video_source"), dict) else {}
+    ctx = {"title": vs.get("title"), "year": m.get("year"), "shows": m.get("footage_shows")}
+    item = f"{g['sequence_name']}@{float(ev['t_start']):.1f}-{float(ev['t_end']):.1f}"
+    out = _parse_with_retry("explain", item, path, "video", explain_messages(summary, ctx), None, parse_explanation,
+                            think)
+    idx = next((i for i, e in enumerate(g["events"]) if e is ev), None)
+    out.update({"session": g["sequence_name"], "event_index": idx, "event_type": ev.get("type"),
+                "t_start": ev.get("t_start"), "t_end": ev.get("t_end")})
+    out.update({"sequence_name": g["sequence_name"], "clip_id": row["clip_id"], "clip_t0_s": row.get("t0_s"),
+                "clip_t1_s": row.get("t1_s"), "event": {k: ev.get(k) for k in ("type", "t_start", "t_end", "severity",
+                                                                                 "camera_frame")},
+                "ground_truth": {"type": ev.get("type"), "severity": ev.get("severity"), "note": ev.get("note"),
+                                 "source": "GinSim ground truth (simulated)"},
+                "signal_summary": summary, "synthetic_signals": True, "data_source": "ginsim",
+                "footage_source": m.get("video_source_id"), "video_note": m.get("video_note")})
     return out
 
 
@@ -351,6 +465,7 @@ def pick_for_job(spec: dict, rows: list[dict], describes: list[dict], curated: P
 
 # ------------------------------------------------------------------ warm
 def warm(curated: Optional[Path] = None, *, limit_images: Optional[int] = None, limit_clips: Optional[int] = None,
+         limit_explain: Optional[int] = 16, do_explain: bool = True,
          preset: str = "live", do_classify: bool = True, do_describe: bool = True, do_generate: bool = True,
          do_transfer: bool = True, think: bool = False, dry_run: bool = False, gin_stand_clip: Optional[str] = None,
          log: Callable[[str], None] = print) -> dict:
@@ -370,7 +485,7 @@ def warm(curated: Optional[Path] = None, *, limit_images: Optional[int] = None, 
         log(f"! no curated manifest at {curated / 'manifest.jsonl'} (run python -m gin.curate first)")
 
     results: list[dict] = report["results"]
-    if do_classify or do_describe:
+    if do_classify or do_describe or do_explain:
         rb = resolve_backend("reasoner", s)
         report["reasoner_backend"] = rb
         log(f"reasoner backend: {rb} (health {health_url('reasoner', s)}: "
@@ -418,6 +533,37 @@ def warm(curated: Optional[Path] = None, *, limit_images: Optional[int] = None, 
         log(f"describe: {len(clips)} video clips ({dict(Counter(r.get('sequence_name') for r in clips))})")
         describes = run_reasoner("describe", clips, describe_clip)
         results += describes
+
+    if do_explain:
+        jobs = select_explain_jobs(rows, limit_explain, log)
+        log(f"explain: {len(jobs)} GinSim anomaly windows (SIMULATED signals) "
+            f"({dict(Counter(j['event'].get('type') for j in jobs))})")
+        for i, job in enumerate(jobs, 1):
+            seq, ev = job["session"]["sequence_name"], job["event"]
+            tag = f"[{i}/{len(jobs)}] explain {seq} {ev.get('type')} {ev['t_start']}-{ev['t_end']} s"
+            path = item_path(job["row"], curated) if job.get("row") else None
+            if not path:
+                msg = f"explain {seq} {ev.get('type')} {ev['t_start']}-{ev['t_end']} s: no kept curated clip overlaps the window"
+                report["errors"].append(msg)
+                log(f"! {tag}: no kept curated clip overlaps the window (run python -m gin.curate)")
+                continue
+            if dry_run:
+                log(f"[dry-run] {tag} clip={job['row']['clip_id']}")
+                continue
+            try:
+                res = explain_window(job, path, think)
+            except Exception as e:  # noqa: BLE001
+                report["errors"].append(f"explain {seq} {ev.get('type')}: {type(e).__name__}: {e}")
+                log(f"! {tag} failed: {type(e).__name__}: {e}")
+                continue
+            results.append(res)
+            if res["real"] and res["output"]:
+                log(f"{tag}: {res['output']['likely_cause'][:80]} ({src_label(res)}, {res['latency_ms']} ms)")
+            elif res["real"]:
+                log(f"{tag}: unparseable model answer ({src_label(res)}): {res.get('parse_error')}")
+            else:
+                log(f"{tag}: no model output ({res['source']}; reasoner backend={report.get('reasoner_backend')}, "
+                    f"error={(res.get('error') or 'no cached answer for this item')[:300]})")
 
     if do_generate or do_transfer:
         gb = resolve_backend("generator", s)
@@ -495,7 +641,7 @@ def warm(curated: Optional[Path] = None, *, limit_images: Optional[int] = None, 
                 log(f"! transfer {job['id']} failed: {type(e).__name__}: {e}")
 
     report["counts"] = {k: dict(Counter(src_label(r) for r in results if r["kind"] == k))
-                        for k in ("classify", "describe", "what_if", "transfer")}
+                        for k in ("classify", "describe", "explain", "what_if", "transfer")}
     report["elapsed_s"] = round(time.time() - t_start, 1)
     report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     if dry_run:
@@ -540,6 +686,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     w.add_argument("--curated", default=None, help="curated dir (default gin/data/curated)")
     w.add_argument("--limit-images", type=int, default=None, help="max camera frames (class-balanced)")
     w.add_argument("--limit-clips", type=int, default=None, help="max video clips (balanced across videos)")
+    w.add_argument("--limit-explain", type=int, default=16,
+                   help="max GinSim anomaly windows to explain (round-robin over types; default 16)")
+    w.add_argument("--no-explain", action="store_true")
     w.add_argument("--preset", default="live", choices=("smoke", "live", "showcase"))
     w.add_argument("--no-classify", action="store_true")
     w.add_argument("--no-describe", action="store_true")
@@ -561,6 +710,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps({k: e[k] for k in ("cosmos_reasoner", "usda_model_same_frames")}, default=str)[:2000])
         return 0
     rep = warm(Path(a.curated) if a.curated else None, limit_images=a.limit_images, limit_clips=a.limit_clips,
+               limit_explain=a.limit_explain, do_explain=not a.no_explain,
                preset=a.preset, do_classify=not a.no_classify, do_describe=not a.no_describe,
                do_generate=not a.no_generate, do_transfer=not a.no_transfer, think=a.think, dry_run=a.dry_run,
                gin_stand_clip=a.gin_stand_clip, log=lambda m: print(m, flush=True))

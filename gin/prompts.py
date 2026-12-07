@@ -3,6 +3,10 @@
 Reasoner
   * classify: one gin-stream camera frame -> ``{class, confidence, plastic_visible, notes}``
   * describe: one curated video clip -> ``{step, equipment, what_happens, safety_notes, era_note}``
+  * explain:  one GinSim anomaly window: the overlapping curated clip (real archival footage) + a compact summary of
+              the SIMULATED signals in the window and their baseline -> ``{what_happened, likely_cause,
+              operator_checks[], confidence, note}``. The prompt says the signals are simulated and the footage
+              was not recorded with them; the ground-truth anomaly type is never in the prompt.
 The hand label is never put in a prompt: the camera/scene context is, the answer is not.
 
 Generator
@@ -293,6 +297,95 @@ def parse_description(text: str, reasoning: str = "") -> dict:
             "safety_notes": _str_list(low.get("safety_notes", low.get("safety"))),
             "era_note": str(low.get("era_note", low.get("era", "")) or "").strip(),
             "reasoning": think, "warnings": warnings}
+
+
+# ================================================================== explain (Reasoner, GinSim anomaly window)
+EXPLAIN_SYSTEM = """You are a cotton-gin process engineer helping a gin operator read plant sensor trends. You will see \
+a short clip of ARCHIVAL gin footage and a summary of SENSOR SIGNALS. The signals are SIMULATED (generated for \
+illustration by a gin simulator) and were NOT recorded with the footage: use the clip only to see what kind of \
+machinery is involved, and base your explanation on the signal summary. Be concrete and calibrated, say when \
+the data cannot tell, and always answer with the requested JSON object only."""
+
+EXPLAIN_SCHEMA_HINT = """{
+  "what_happened": "one or two sentences: what the signals show in the window, compared with the baseline",
+  "likely_cause": "the most likely process cause in a saw-gin plant (choke, wet or over-dried cotton, plastic, \
+running empty, lint-cleaner overload, sensor fault ...)",
+  "operator_checks": ["2-5 short, concrete things an operator should check or do"],
+  "confidence": number 0.0-1.0,
+  "note": "one sentence; mention that the signals are simulated"
+}"""
+
+SIGNAL_HELP = {
+    "gin_stand_load_pct": "gin-stand motor load, % of full load",
+    "saw_rpm": "gin saw speed, rpm",
+    "feeder_speed_pct": "gin-stand feeder speed, % of full speed",
+    "seed_cotton_moisture_pct": "seed-cotton moisture before the gin stand, %",
+    "lint_moisture_pct": "lint moisture after lint cleaning, %",
+    "dryer_air_temp_f": "tower-dryer air temperature, degF",
+    "lint_cleaner_rpm": "lint-cleaner saw speed, rpm",
+    "lint_cleaner_amps": "lint-cleaner motor current, A",
+    "fan_static_inwc": "conveying-fan static pressure, in. w.c.",
+    "plant_power_kw": "plant electrical power, kW",
+    "lint_flow_lb_min": "lint flow to the press, lb/min",
+    "bale_count": "cumulative bale counter",
+    "plastic_detected": "plastic-detection camera flag (0/1)",
+    "air_knife_fired": "air-knife ejection command (0/1)",
+}
+
+
+def explain_text(summary: dict, context: Optional[dict] = None) -> str:
+    """User text for one anomaly window. ``summary`` = ``gin.cosmos.window_summary`` output: ``{t_start, t_end,
+    duration_s, baseline_window, signals: {name: {baseline, window_min, window_max, window_mean, t_extreme}},
+    flags: {...}}``. ``context`` may carry the footage ``title``/``year``/``shows``."""
+    c = context or {}
+    lines = []
+    for name, v in (summary.get("signals") or {}).items():
+        lines.append(f"- {name} ({SIGNAL_HELP.get(name, '')}): baseline {v.get('baseline')}, in window min "
+                     f"{v.get('window_min')} / mean {v.get('window_mean')} / max {v.get('window_max')}"
+                     + (f", extreme at {v['t_extreme']} s" if v.get("t_extreme") is not None else ""))
+    for name, v in (summary.get("flags") or {}).items():
+        lines.append(f"- {name} ({SIGNAL_HELP.get(name, '')}): {v}")
+    foot = (f'The clip is archival footage from "{c["title"]}"' + (f" ({c['year']})" if c.get("year") else "")
+            + (f"; the footage window shows: {c['shows']}" if c.get("shows") else "") + ".") if c.get("title") else \
+        "The clip is archival gin footage."
+    return (f"{foot} It was NOT recorded with the signals below.\n\n"
+            f"SIMULATED sensor signals of a saw-gin plant (10 Hz, for illustration), anomaly window "
+            f"{summary.get('t_start')}-{summary.get('t_end')} s ({summary.get('duration_s')} s); baseline = "
+            f"{summary.get('baseline_window')}:\n" + "\n".join(lines) +
+            "\n\nExplain what happened in this window, the likely cause, and what the operator should check. "
+            "Answer with ONLY this JSON object, no other text:\n" + EXPLAIN_SCHEMA_HINT)
+
+
+def explain_messages(summary: dict, context: Optional[dict] = None) -> list[dict]:
+    return [{"role": "system", "content": EXPLAIN_SYSTEM}, {"role": "user", "content": explain_text(summary, context)}]
+
+
+def parse_explanation(text: str, reasoning: str = "") -> dict:
+    """Reasoner answer -> ``{what_happened, likely_cause, operator_checks[], confidence, note, reasoning, warnings}``.
+    Raises :class:`GinParseError` when there is no JSON object or neither what_happened nor likely_cause."""
+    obj, think = _answer_obj(text, reasoning)
+    low = {str(k).lower().strip(): v for k, v in obj.items()}
+    what = str(low.get("what_happened", low.get("what happened", low.get("summary", low.get("description", "")))) or "").strip()
+    cause = str(low.get("likely_cause", low.get("cause", low.get("root_cause", ""))) or "").strip()
+    if not what and not cause:
+        raise GinParseError("explanation has neither what_happened nor likely_cause")
+    warnings: list[str] = []
+    checks = _str_list(low.get("operator_checks", low.get("checks", low.get("actions", low.get("recommended_actions")))))
+    if not checks:
+        warnings.append("no operator_checks")
+    conf = _num(low.get("confidence", low.get("probability")))
+    if conf is None:
+        warnings.append("missing confidence")
+    else:
+        if conf > 1.0:
+            conf = conf / 100.0 if conf <= 100 else 1.0
+        conf = round(min(1.0, max(0.0, conf)), 3)
+    if not what:
+        warnings.append("missing what_happened")
+    if not cause:
+        warnings.append("missing likely_cause")
+    return {"what_happened": what, "likely_cause": cause, "operator_checks": checks, "confidence": conf,
+            "note": str(low.get("note", low.get("notes", "")) or "").strip(), "reasoning": think, "warnings": warnings}
 
 
 # ================================================================== Curator caption prompt (cosmos3 captioner)

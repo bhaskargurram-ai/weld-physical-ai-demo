@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='13' r='6' fill='%23f3efe6'/%3E%3Ccircle cx='20' cy='11' r='6' fill='%23f3efe6'/%3E%3Ccircle cx='17' cy='19' r='6' fill='%23e8e1d2'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/vendor/uPlot.min.css">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -22,6 +23,7 @@
       <div class="brand-sub">Physical AI for cotton ginning · real public data · <b>internal demo</b></div></div>
   </div>
   <nav class="tabs" role="tablist">
+    <button class="tab-btn" data-tab="replay" role="tab" title="GinSim sessions: SIMULATED signals with real archival footage">Gin replay <span class="tab-sim">SIM</span></button>
     <button class="tab-btn active" data-tab="flow" role="tab">How it works</button>
     <button class="tab-btn" data-tab="camera" role="tab">Gin camera</button>
     <button class="tab-btn" data-tab="videos" role="tab">Videos</button>
@@ -37,6 +39,45 @@
 <div class="pipeline" id="pipeline" aria-label="Pipeline status"></div>
 
 <main>
+  <!-- ======================================================= GIN REPLAY (GinSim: simulated signals + real footage) -->
+  <section class="tab-pane" id="tab-replay">
+    <aside class="panel side">
+      <div class="panel-head"><h2>GinSim sessions</h2><span class="sub" id="sessCount"></span></div>
+      <div class="sess-note"><span class="badge sim" title="GinSim generates these streams for illustration: no public gin sensor recording exists">SIMULATED SIGNALS</span>
+        <span>paired with <b>real</b> archival footage</span></div>
+      <div class="sess-list" id="sessList"><div class="placeholder">Loading…</div></div>
+    </aside>
+    <section class="panel replay">
+      <div class="replay-head">
+        <div class="rh-main">
+          <div class="seq-title" id="rpTitle">Select a session</div>
+          <div class="chips" id="rpChips"></div>
+          <div class="rp-scn" id="rpScenario"></div>
+        </div>
+      </div>
+      <div class="stage" id="rpStage">
+        <video id="rpVideo" muted playsinline preload="auto"></video>
+        <div class="cap-real hidden" id="rpCap">REAL ARCHIVAL FOOTAGE</div>
+        <div class="hud" id="rpHud"></div>
+        <div class="stage-empty hidden" id="rpEmpty"></div>
+        <div class="ev-flash hidden" id="rpFlash"></div>
+      </div>
+      <div class="video-note" id="rpNote"></div>
+      <div class="transport">
+        <button class="icon-btn" id="rpPlay" title="Play / pause (space)"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+        <span class="tc" id="rpTime">0.0 s</span>
+        <div class="timeline" id="rpTimeline" title="Anomaly windows (GinSim ground truth) · click to seek"><div class="tl-track"></div><div class="tl-marks" id="rpMarks"></div><div class="tl-head" id="rpHead"></div></div>
+        <div class="seg" id="rpWin"><button data-w="follow" class="on">Follow 20 s</button><button data-w="full">Full session</button></div>
+      </div>
+      <div class="charts-head"><span class="badge sim">SIMULATED SIGNALS</span><span class="dim" id="rpChartsSub">GinSim · not measured at a gin · shaded = anomaly windows · dashed = calibrated range</span></div>
+      <div class="charts" id="rpCharts"></div>
+    </section>
+    <aside class="panel events">
+      <div class="panel-head"><h2>Anomalies</h2><span class="sub" id="rpEvCount"></span></div>
+      <div class="side-body" id="rpEvents"><div class="placeholder">Loading…</div></div>
+    </aside>
+  </section>
+
   <!-- ======================================================= HOW IT WORKS -->
   <section class="tab-pane active" id="tab-flow">
     <div class="scroll" id="flow"><div class="placeholder">Loading…</div></div>
@@ -136,6 +177,7 @@
 <div class="lightbox hidden" id="lightbox"><img id="lbImg" alt=""><div class="lb-cap" id="lbCap"></div></div>
 <div class="tip hidden" id="tip"></div>
 
+<script src="/vendor/uPlot.iife.min.js"></script>
 <script src="/vendor/marked.min.js"></script>
 <script src="/vendor/purify.min.js"></script>
 <script src="/static/app.js"></script>

@@ -21,7 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from sse_starlette.sse import EventSourceResponse
 
 from .agent import TOOL_SPECS, Session, Toolbox, demo_prompts, make_agent
-from .data import CLASS_LABEL, CLASSES, LINT_METRICS, GinData, clean_json, mosaico_status
+from .data import (ANOMALY_TYPES, CLASS_LABEL, CLASSES, LINT_METRICS, SIM_LABEL, SIM_NOTE, GinData, clean_json,
+                   mosaico_status, source_card)
 
 # Windows takes MIME types from the registry (.js is sometimes text/plain, so browsers refuse the UI scripts).
 for _ext, _type in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"), (".mp4", "video/mp4"),
@@ -103,13 +104,14 @@ def create_app(data: GinData | None = None, backend: str | None = None) -> FastA
     @app.get("/api/health")
     def health():
         return clean_json({"data_dir": str(data.root), "llm": llm(), "steps": data.pipeline(llm()),
+                           "sim_step": data.sim_step(),
                            "mosaico": mosaico_status(), "kinds": data.kind_counts(),
                            "fixture": any(r.get("fixture") for r in data.records()[:5])})
 
     @app.get("/api/flow")
     def flow():
         cs = data.cosmos_summary()
-        return clean_json({"steps": data.pipeline(llm()), "cosmos": cs, "curator": {k: v for k, v in data.curator_info().items()
+        return clean_json({"steps": data.pipeline(llm()), "sim_step": data.sim_step(), "cosmos": cs, "curator": {k: v for k, v in data.curator_info().items()
                                                                                        if k != "dataset_card"},
                            "camera": data.camera_summary(), "kinds": data.kind_counts(), "mosaico": mosaico_status(),
                            "tools": [t["name"] for t in TOOL_SPECS], "llm": llm()})
@@ -159,6 +161,29 @@ def create_app(data: GinData | None = None, backend: str | None = None) -> FastA
         runs = data.plastic_runs()
         return clean_json({**r, "plastics": sorted({x.get("plastic") for x in runs if x.get("plastic")}),
                            "sizes": list(dict.fromkeys(g["key"].get("size") for g in data.plastic_stats(by=["size"])["groups"]))})
+
+    # -------------------------------------------------------------- GinSim replay (docs/GIN.md section 7)
+    @app.get("/api/sessions")
+    def gin_sessions():
+        return clean_json({"sessions": data.sessions(), "anomaly_types": ANOMALY_TYPES, "synthetic": True,
+                           "label": SIM_LABEL, "note": SIM_NOTE, "source": source_card("ginsim")})
+
+    @app.get("/api/sessions/{seq}")
+    def gin_session_detail(seq: str):
+        try:
+            return clean_json(data.session(seq))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+
+    @app.get("/api/sessions/{seq}/signals")
+    def gin_session_signals(seq: str, hz: float = Query(10.0, gt=0, le=100), t0: float | None = None,
+                        t1: float | None = None, col: list[str] | None = Query(default=None)):
+        try:
+            return clean_json(data.session_signals(seq, hz=hz, t0=t0, t1=t1, columns=col))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e))
 
     # -------------------------------------------------------------- chat
     @app.get("/api/suggestions")

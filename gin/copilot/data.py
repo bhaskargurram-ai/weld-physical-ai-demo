@@ -82,7 +82,7 @@ def treat_order(v: Any) -> tuple:
     a = AIRFLOW_ORDER.index(parts[1].lower()) if len(parts) > 1 and parts[1].lower() in AIRFLOW_ORDER else -1
     return (m, a, str(v))
 MODEL_SOURCES = ("cosmos3-local", "nim")
-TASKS = ("classify", "describe", "what_if")
+TASKS = ("classify", "describe", "what_if", "explain")
 
 
 def _num(v: Any) -> float | None:
@@ -148,6 +148,135 @@ def source_label(r: dict) -> dict:
     elif src == "cache" and not origin:
         label = "cache (origin not recorded)"
     return {"source": src, "origin": origin, "placeholder": False, "is_model": is_model, "label": label}
+
+
+# ----------------------------------------------------------------------------------------------- GinSim sessions
+# docs/GIN.md section 7: SIMULATED gin sensor streams (for illustration) paired with REAL archival footage.
+SIM_LABEL = "SIMULATED SIGNALS"
+SIM_NOTE = ("GinSim signals are simulated for illustration (synthetic: true), calibrated to published USDA ranges "
+            "where they exist; they were not measured at a gin.")
+DEFAULT_VIDEO_NOTE = ("Real archival footage, not recorded with these signals: GinSim generated the sensor streams "
+                      "separately and paired them with this excerpt for illustration.")
+# signals.parquet columns (units in the column name). key = plotted in the replay by default, in this order.
+SESSION_SIGNALS: dict[str, dict] = {
+    "gin_stand_load_pct": {"label": "Gin-stand load", "short": "Stand load", "unit": "% FL", "d": 1, "key": 1},
+    "saw_rpm": {"label": "Saw speed", "short": "Saw", "unit": "rpm", "d": 0, "key": 2},
+    "seed_cotton_moisture_pct": {"label": "Seed-cotton moisture", "short": "SC moisture", "unit": "%", "d": 1, "key": 3},
+    "lint_flow_lb_min": {"label": "Lint flow", "short": "Lint flow", "unit": "lb/min", "d": 1, "key": 4},
+    "plant_power_kw": {"label": "Plant power", "short": "Power", "unit": "kW", "d": 0, "key": 5},
+    "lint_cleaner_amps": {"label": "Lint-cleaner current", "short": "LC amps", "unit": "A", "d": 1, "key": 6},
+    "feeder_speed_pct": {"label": "Feeder speed", "short": "Feeder", "unit": "%", "d": 0},
+    "lint_moisture_pct": {"label": "Lint moisture", "short": "Lint moist.", "unit": "%", "d": 1},
+    "dryer_air_temp_f": {"label": "Dryer air temp", "short": "Dryer", "unit": "°F", "d": 0},
+    "lint_cleaner_rpm": {"label": "Lint-cleaner saw", "short": "LC saw", "unit": "rpm", "d": 0},
+    "fan_static_inwc": {"label": "Fan static pressure", "short": "Fan static", "unit": "in. w.c.", "d": 2},
+    "bale_count": {"label": "Bales", "short": "Bales", "unit": "bales", "d": 0},
+    "plastic_detected": {"label": "Plastic detected (camera)", "short": "Plastic", "unit": "0/1", "d": 0, "binary": True},
+    "air_knife_fired": {"label": "Air knife fired", "short": "Air knife", "unit": "0/1", "d": 0, "binary": True},
+}
+KEY_SIGNALS = sorted((k for k, v in SESSION_SIGNALS.items() if v.get("key")), key=lambda k: SESSION_SIGNALS[k]["key"])
+_UNIT_SUFFIX = (("_pct", "%"), ("_rpm", "rpm"), ("_f", "°F"), ("_c", "°C"), ("_amps", "A"), ("_a", "A"),
+                ("_inwc", "in. w.c."), ("_kw", "kW"), ("_kwh", "kWh"), ("_lb_min", "lb/min"), ("_lb", "lb"),
+                ("_s", "s"), ("_count", "count"))
+ANOMALY_TYPES: dict[str, dict] = {
+    "gin_stand_choke": {"label": "Gin-stand choke", "color": "#ff5d5d",
+                        "what": "load climbs past ~95 %, saw rpm sags, feeder stops"},
+    "high_moisture": {"label": "High moisture", "color": "#338ced",
+                      "what": "seed-cotton moisture > 8.5 % for minutes, load rises, lint flow drops"},
+    "over_drying": {"label": "Over-drying", "color": "#f2b33d",
+                    "what": "moisture < 4.5 % with dryer temperature high: static, fiber damage risk"},
+    "plastic_contamination": {"label": "Plastic contamination", "color": "#e76624",
+                              "what": "camera detection + air knife; a real USDA Plastic frame is attached"},
+    "idle_running": {"label": "Idle running", "color": "#9aa5b4",
+                     "what": "saws turn with no cotton: power without lint flow"},
+    "lint_cleaner_overload": {"label": "Lint-cleaner overload", "color": "#c792ff",
+                              "what": "lint-cleaner amps spike"},
+}
+
+
+def signal_info(col: str) -> dict:
+    """Label / unit / digits of a signals.parquet column; unknown columns get their unit from the name suffix."""
+    if col in SESSION_SIGNALS:
+        return {"col": col, **SESSION_SIGNALS[col]}
+    unit = next((u for suf, u in _UNIT_SUFFIX if col.endswith(suf)), "")
+    base = col
+    for suf, _ in _UNIT_SUFFIX:
+        if col.endswith(suf):
+            base = col[: -len(suf)]
+            break
+    return {"col": col, "label": base.replace("_", " ").capitalize(), "short": base.replace("_", " "), "unit": unit, "d": 2}
+
+
+def anomaly_info(t: Any) -> dict:
+    t = str(t or "unknown")
+    return {"type": t, **ANOMALY_TYPES.get(t, {"label": t.replace("_", " ").capitalize(), "color": "#8691a0", "what": ""})}
+
+
+def _explain_fields(body: dict, merged: dict, is_model: bool, has_real_flag: bool) -> dict:
+    """A Cosmos `explain` result (anomaly window of a GinSim session) -> text fields + which event it is about.
+    Fallback / placeholder text is kept but the caller's source label says what it is."""
+    parsed = body.get("parsed") if isinstance(body.get("parsed"), dict) else body
+    parsed = parsed if isinstance(parsed, dict) else {}
+
+    def pick(*ks):
+        for k in ks:
+            v = parsed.get(k)
+            if v not in (None, "", [], {}):
+                return v
+        return None
+    text = pick("what_happened", "explanation", "what_happens", "text", "answer", "summary", "description")
+    if text is None and isinstance(merged.get("raw_text"), str) and merged["raw_text"].strip():
+        text = merged["raw_text"].strip()
+    ev = merged.get("event") if isinstance(merged.get("event"), dict) else {}
+    idx = next((merged.get(k) for k in ("event_index", "event_idx", "event_i", "index") if _num(merged.get(k)) is not None), None)
+    if idx is None and _num(ev.get("index")) is not None:
+        idx = ev.get("index")
+    if idx is None and isinstance(merged.get("event"), (int, float)) and not isinstance(merged.get("event"), bool):
+        idx = merged["event"]
+    return {"text": text,
+            "cause": pick("likely_cause", "cause", "root_cause", "causes"),
+            "operator_check": pick("operator_check", "what_to_check", "operator_checks", "checks", "check",
+                                   "recommendation", "recommendations", "action"),
+            "visible_in_footage": pick("visible_in_footage", "footage", "video_note", "visual"),
+            "confidence": _num(pick("confidence")),
+            "session": merged.get("session") or merged.get("session_seq") or merged.get("sequence_name"),
+            "item": merged.get("item") if isinstance(merged.get("item"), str) else None,
+            "event_index": int(_num(idx)) if _num(idx) is not None else None,
+            "event_type": merged.get("event_type") or merged.get("anomaly_type") or ev.get("type"),
+            "t_start": _num(merged.get("t_start") if merged.get("t_start") is not None else ev.get("t_start")),
+            "t_end": _num(merged.get("t_end") if merged.get("t_end") is not None else ev.get("t_end")),
+            "reasoning": merged.get("reasoning") if isinstance(merged.get("reasoning"), str) else None}
+
+
+def _calibration_rows(cal: Any) -> list[dict]:
+    """meta.calibration {signal: {range, unit, basis}} -> rows with a numeric range when there is one."""
+    out = []
+    if not isinstance(cal, dict):
+        return out
+    for sig, c in cal.items():
+        c = c if isinstance(c, dict) else {"range": c}
+        rng = c.get("range")
+        lo = hi = None
+        if isinstance(rng, (list, tuple)) and len(rng) == 2:
+            lo, hi = _num(rng[0]), _num(rng[1])
+        elif isinstance(rng, dict):
+            lo, hi = _num(rng.get("min", rng.get("lo"))), _num(rng.get("max", rng.get("hi")))
+        elif isinstance(rng, str):
+            m = re.match(r"^\s*(-?[\d.,]+)\s*(?:-|–|to)\s*(-?[\d.,]+)", rng)
+            if m:
+                lo, hi = _num(m.group(1).replace(",", "")), _num(m.group(2).replace(",", ""))
+        elif _num(rng) is not None:
+            lo = hi = _num(rng)
+        basis = c.get("basis") or c.get("source")
+        info = signal_info(str(sig))
+        out.append({"signal": sig, "label": info["label"], "lo": lo, "hi": hi,
+                    "range_text": rng if isinstance(rng, str) else (f"{lo:g}–{hi:g}" if lo is not None and hi is not None and lo != hi
+                                                                    else (f"{lo:g}" if lo is not None else None)),
+                    "unit": c.get("unit") or info["unit"], "basis": basis,
+                    "assumed": str(basis or "").strip().lower().startswith("assumed"),
+                    "note": c.get("note") if isinstance(c.get("note"), str) else None,
+                    **{k: c[k] for k in ("mean", "kwh_per_bale") if c.get(k) is not None}})
+    return out
 
 
 # ----------------------------------------------------------------------------------------------- mosaico
@@ -360,7 +489,7 @@ class GinData:
             entries = list(rep)
         seen = {str(e.get("path")) for e in entries if isinstance(e, dict) and e.get("path")}
         # results that are on disk but not (yet) in the report: cache/gin/<task>/*.json
-        for task_dir in ("classify", "describe", "what_if", "whatif"):
+        for task_dir in ("classify", "describe", "what_if", "whatif", "explain"):
             d = self.cache_gin / task_dir
             if d.is_dir():
                 for p in sorted(d.glob("*.json")):
@@ -384,7 +513,8 @@ class GinData:
         task = str(e.get("kind") or e.get("task") or e.get("fn") or e.get("type") or "").lower().replace("-", "_")
         variant = task
         task = {"whatif": "what_if", "generate": "what_if", "transfer": "what_if", "sim2real": "what_if",
-                "reason": "describe", "classification": "classify", "description": "describe"}.get(task, task)
+                "reason": "describe", "classification": "classify", "description": "describe",
+                "explanation": "explain", "explain_anomaly": "explain", "anomaly": "explain"}.get(task, task)
         path = self.localize(e.get("path"))
         body: dict = {}
         if isinstance(e.get("output"), dict):
@@ -396,7 +526,7 @@ class GinData:
             body = j if isinstance(j, dict) else {"value": j}
         is_media = lambda c: c is not None and c.suffix.lower() in (".mp4", ".webm", ".png", ".jpg", ".jpeg")  # noqa: E731
         media = None
-        if task not in ("classify", "describe"):     # for those, `path` is the INPUT frame / clip
+        if task not in ("classify", "describe", "explain"):     # for those, `path` is the INPUT frame / clip
             for cand in (path, self.localize(e.get("output")) if isinstance(e.get("output"), str) else None,
                          self.localize(body.get("path")), self.localize(body.get("video"))):
                 if is_media(cand):
@@ -442,6 +572,8 @@ class GinData:
                         "notes": parsed.get("notes") if has_output else None,
                         "input_url": self.url(path) if is_media(path) else None,
                         "frame_key": self._frame_key(merged, man)})
+        elif task == "explain":
+            out.update(_explain_fields(body, merged, src["is_model"], "real" in e))
         elif task == "describe":
             parsed = body.get("parsed") if isinstance(body.get("parsed"), dict) else body
             if not has_output:
@@ -821,6 +953,293 @@ class GinData:
             "No plastic-trial runs loaded."
         return {"measured": len(measured), "total": len(runs), "conditions": conds, "by_treatment": per, "text": text}
 
+    # ------------------------------------------------------------------ GinSim sessions (docs/GIN.md section 7)
+    def _mosaico_sessions(self) -> dict[str, dict]:
+        """gin.mosaico.query.sessions() rows by sequence name when that API exists and reads this data dir."""
+        try:
+            from gin.mosaico import query as q
+        except Exception:  # noqa: BLE001
+            return {}
+        fn = getattr(q, "sessions", None)
+        if fn is None:
+            return {}
+        try:
+            if gconf.generated_dir().resolve() != self.generated.resolve():
+                return {}
+            return {str(r.get("sequence_name")): r for r in (fn() or []) if isinstance(r, dict) and r.get("sequence_name")}
+        except Exception as e:  # noqa: BLE001
+            log.debug("gin.mosaico.query.sessions failed: %s", e)
+            return {}
+
+    def session_records(self) -> list[dict]:
+        """gin_session meta.json records (generated/SIM_*), merged with the Mosaico rows when available."""
+        def load() -> list[dict]:
+            recs = {str(r.get("sequence_name")): dict(r) for r in self.by_kind("gin_session")}
+            for seq, row in self._mosaico_sessions().items():
+                if seq in recs:
+                    for k, v in row.items():
+                        if k != "dir" and not k.endswith("_path"):     # absolute local paths stay server-side
+                            recs[seq].setdefault(k, v)
+                    recs[seq]["read_from"] = row.get("read_from") or "mosaico"
+            return [recs[k] for k in sorted(recs)]
+        return self._memo("sessions_meta", load)
+
+    def _session_rec(self, seq: str) -> dict:
+        rec = next((r for r in self.session_records() if r.get("sequence_name") == seq), None)
+        if rec is None:
+            raise LookupError(f"no GinSim session '{seq}'. Loaded: {', '.join(self.session_names()) or 'none'}")
+        return rec
+
+    def session_names(self) -> list[str]:
+        return [str(r.get("sequence_name")) for r in self.session_records()]
+
+    def resolve_session(self, ref: Any) -> str:
+        """'SIM_03_VID_USDA1919', 'SIM_03', '3', 'session 3' -> the sequence name."""
+        names = self.session_names()
+        r = str(ref or "").strip()
+        if r in names:
+            return r
+        up = r.upper().replace(" ", "_")
+        hit = [n for n in names if n.upper().startswith(up + "_") or n.upper() == up]
+        if len(hit) == 1:
+            return hit[0]
+        m = re.search(r"(\d+)", r)
+        if m:
+            k = int(m.group(1))
+            hit = [n for n in names if re.match(rf"^SIM_0*{k}(_|$)", n)]
+            if len(hit) == 1:
+                return hit[0]
+        raise LookupError(f"no GinSim session matches '{ref}'. Loaded: {', '.join(names) or 'none'}")
+
+    def session_events(self, seq: str) -> list[dict]:
+        rec = self._session_rec(seq)
+        d: Path = rec["_dir"]
+
+        def load() -> list[dict]:
+            out = []
+            p = d / "events.jsonl"
+            if not p.exists():
+                return out
+            for line in p.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict):
+                    out.append(e)
+            return out
+        return self._memo(f"events:{seq}", load)
+
+    def session_signals_df(self, seq: str):
+        rec = self._session_rec(seq)
+        p = rec["_dir"] / "signals.parquet"
+        if not p.exists():
+            raise FileNotFoundError(f"{seq} has no signals.parquet")
+
+        def load():
+            import pandas as pd
+            df = pd.read_parquet(p)
+            if "t_s" not in df.columns:
+                if "t_ns" in df.columns:
+                    df["t_s"] = df["t_ns"].astype("float64") / 1e9
+                else:
+                    df["t_s"] = [i / 10.0 for i in range(len(df))]
+            return df.sort_values("t_s").reset_index(drop=True)
+        return self._memo(f"signals:{seq}", load)
+
+    def signal_columns(self, df) -> list[str]:
+        cols = [c for c in df.columns if c not in ("t_ns", "t_s") and str(df[c].dtype) != "object"]
+        known = [c for c in SESSION_SIGNALS if c in cols]
+        return known + [c for c in cols if c not in SESSION_SIGNALS]
+
+    def session_signals(self, seq: str, hz: float = 10.0, t0: float | None = None, t1: float | None = None,
+                        columns: list[str] | None = None) -> dict:
+        """Signals decimated for the browser: analog columns by stride, 0/1 columns by window max (no lost blips)."""
+        df = self.session_signals_df(seq)
+        if t0 is not None:
+            df = df[df["t_s"] >= t0]
+        if t1 is not None:
+            df = df[df["t_s"] <= t1]
+        cols = [c for c in self.signal_columns(df) if not columns or c in columns]
+        dt = float(df["t_s"].diff().median()) if len(df) > 1 else 0.1
+        src_hz = 1.0 / dt if dt and dt > 0 else 10.0
+        step = max(1, int(round(src_hz / max(hz, 1e-3))))
+        idx = list(range(0, len(df), step))
+        series: dict[str, list] = {}
+        for c in cols:
+            vals = df[c].tolist()
+            info = signal_info(c)
+            if info.get("binary") and step > 1:
+                pooled = [max((v for v in vals[i:i + step] if v == v and v is not None), default=None) for i in idx]
+                series[c] = [None if v is None else round(float(v), 3) for v in pooled]
+            else:
+                series[c] = [None if vals[i] is None or vals[i] != vals[i] else round(float(vals[i]), 4) for i in idx]
+        ts = df["t_s"].tolist()
+        long = {str(x.get("name")): x.get("unit") for x in (self._session_rec(seq).get("signals") or [])
+                if isinstance(x, dict) and x.get("name")}
+        info = {c: {**signal_info(c), "unit_long": long.get(c) or signal_info(c)["unit"]} for c in cols}
+        return {"sequence_name": seq, "synthetic": True, "label": SIM_LABEL, "note": SIM_NOTE,
+                "t": [round(float(ts[i]), 3) for i in idx], "series": series,
+                "units": {c: info[c]["unit"] for c in cols}, "units_long": {c: info[c]["unit_long"] for c in cols},
+                "info": info,
+                "key_signals": [c for c in KEY_SIGNALS if c in series], "source_hz": round(src_hz, 3),
+                "hz": round(src_hz / step, 3), "n_source_rows": len(df)}
+
+    def _event_stats(self, seq: str, events: list[dict]) -> list[dict]:
+        """Per event: min / max / mean of its signals inside the window, and the session mean outside all windows."""
+        try:
+            df = self.session_signals_df(seq)
+        except Exception:  # noqa: BLE001 - no signals: events still list, without stats
+            return [{} for _ in events]
+        t = df["t_s"]
+        outside = t == t
+        for e in events:
+            a, b = _num(e.get("t_start")), _num(e.get("t_end"))
+            if a is not None and b is not None:
+                outside &= ~((t >= a) & (t <= b))
+        out = []
+        for e in events:
+            a, b = _num(e.get("t_start")), _num(e.get("t_end"))
+            st: dict[str, dict] = {}
+            sigs = [x for x in (e.get("signals") or []) if isinstance(x, str) and x in df.columns]
+            if a is not None and b is not None and sigs:
+                w = df[(t >= a) & (t <= b)]
+                for c in sigs:
+                    d = signal_info(c)["d"]
+                    col = w[c].dropna()
+                    base = df.loc[outside, c].dropna()
+                    if col.empty:
+                        continue
+                    r = lambda x: None if x is None or x != x else round(float(x), d)  # noqa: E731
+                    st[c] = {"min": r(col.min()), "max": r(col.max()), "mean": r(col.mean()),
+                             "baseline_mean": r(base.mean()) if not base.empty else None,
+                             "unit": signal_info(c)["unit"], "label": signal_info(c)["label"]}
+            out.append(st)
+        return out
+
+    def explain_results(self) -> list[dict]:
+        return [r for r in self.cosmos_results() if r["task"] == "explain"]
+
+    def _explains_for(self, seq: str, events: list[dict]) -> dict[int, list[dict]]:
+        """Cosmos `explain` results of this session, by event index (index field, item suffix or time match)."""
+        out: dict[int, list[dict]] = {}
+        def by_time(t0: float | None, typ: Any) -> int | None:
+            if t0 is None:
+                return None
+            return next((i for i, e in enumerate(events) if _num(e.get("t_start")) is not None
+                         and abs(_num(e.get("t_start")) - t0) < 0.051 + 0.5 * (typ is None)
+                         and (not typ or typ == e.get("type"))), None)
+
+        for r in self.explain_results():
+            item = str(r.get("item") or r.get("clip_id") or "")
+            sess = str(r.get("session") or r.get("sequence_name") or "")
+            if sess != seq and not item.startswith(seq + "@") and not item.startswith(seq + "_"):
+                continue
+            # 1) explicit index  2) the event's start time (+ type)  3) gin.cosmos item "<seq>@<t0>-<t1>"
+            # 4) "<seq>_ev<k>". Never a bare numeric suffix: curated clip ids look like "<seq>_001".
+            idx = r.get("event_index")
+            if idx is None:
+                idx = by_time(r.get("t_start"), r.get("event_type"))
+            m = re.match(r"^@(-?[\d.]+)-(-?[\d.]+)$", item[len(seq):]) if idx is None and item.startswith(seq) else None
+            if m:
+                idx = by_time(_num(m.group(1)), r.get("event_type"))
+            if idx is None and item.startswith(seq):
+                m = re.match(r"^[_#:/-](?:e|ev|event)[_-]?(\d+)$", item[len(seq):], flags=re.I)
+                if m:
+                    idx = int(m.group(1))
+            if idx is None or not (0 <= int(idx) < len(events)):
+                continue
+            out.setdefault(int(idx), []).append(r)
+        for v in out.values():   # real model output first, then cache, fallback, placeholder
+            v.sort(key=lambda r: (not r.get("is_model"), bool(r.get("placeholder"))))
+        return out
+
+    def _camera_frame(self, rec: dict, ref: Any) -> dict | None:
+        if not isinstance(ref, str) or not ref:
+            return None
+        d: Path = rec["_dir"]
+        p = d / ref if not Path(ref).is_absolute() else Path(ref)
+        if not p.exists():
+            p = self.localize(ref, d) or p
+        name = Path(ref).name
+        info: dict[str, Any] = {"image": name, "url": self.url(p) if p.exists() else None, "path": ref,
+                                "source": source_card("usda_gin_camera"),
+                                "note": ("Real USDA gin-camera frame, hand label Plastic, attached by GinSim to illustrate "
+                                         "the event: it was not captured at this gin at this moment.")}
+        f = next((x for x in self.frames() if x["id"] == _stem(name)), None)
+        if f:
+            info.update({"hand": f["hand"], "usda": f["usda"], "usda_raw": f["usda_raw"], "day": f["day"],
+                         "time": f["time"], "cosmos": f.get("cosmos")})
+        else:
+            info.setdefault("hand", "plastic")
+        return info
+
+    def _session_summary(self, rec: dict) -> dict:
+        seq = str(rec.get("sequence_name"))
+        d: Path = rec["_dir"]
+        events = self.session_events(seq)
+        types: dict[str, int] = {}
+        for e in events:
+            types[str(e.get("type"))] = types.get(str(e.get("type")), 0) + 1
+        vid = d / "video.mp4"
+        poster = d / str(rec.get("poster") or "poster.jpg")
+        exp = self._explains_for(seq, events)
+        vrec = self.record(str(rec.get("video_seq"))) if rec.get("video_seq") else None
+        return {**{k: v for k, v in _public_meta(rec).items() if k not in ("calibration", "signals", "signal_stats", "files")},
+                "synthetic": True, "label": SIM_LABEL,
+                "video_url": self.url(vid) if vid.exists() else None,
+                "poster_url": self.url(poster) if poster.is_file() else None,
+                "video_note": rec.get("video_note") or DEFAULT_VIDEO_NOTE,
+                "video_title": (vrec or {}).get("title"), "video_year": (vrec or {}).get("year"),
+                "video_source": source_card(rec.get("video_source_id") or (vrec or {}).get("source_id")),
+                "anomaly_counts": types, "n_events": len(events),
+                "events_brief": [{"index": i, "type": e.get("type"), "label": anomaly_info(e.get("type"))["label"],
+                                  "t_start": e.get("t_start"), "t_end": e.get("t_end"), "severity": e.get("severity")}
+                                 for i, e in enumerate(events)],
+                "n_explained": sum(1 for v in exp.values() if v), "n_explained_model": sum(1 for v in exp.values() if any(r["is_model"] for r in v)),
+                "has_signals": (d / "signals.parquet").exists()}
+
+    def sessions(self) -> list[dict]:
+        return [self._session_summary(r) for r in self.session_records()]
+
+    def session(self, seq: str) -> dict:
+        rec = self._session_rec(seq)
+        events = self.session_events(seq)
+        stats = self._event_stats(seq, events)
+        exps = self._explains_for(seq, events)
+        evs = []
+        for i, e in enumerate(events):
+            ai = anomaly_info(e.get("type"))
+            evs.append({**e, "index": i, "label": ai["label"], "color": ai["color"], "type_what": ai["what"],
+                        "signal_stats": stats[i] if i < len(stats) else {}, "simulated": True,
+                        "camera_frame_info": self._camera_frame(rec, e.get("camera_frame")),
+                        "explanations": exps.get(i, [])})
+        summ = self._session_summary(rec)
+        cal = _calibration_rows(rec.get("calibration"))
+        return {**summ, "events": evs, "calibration": cal, "source": source_card(rec.get("source_id") or "ginsim"),
+                "honesty": {"signals": f"{SIM_LABEL}: {SIM_NOTE}", "video": summ["video_note"],
+                            "camera_frames": "Camera frames at plastic events are real USDA gin-camera images (hand label "
+                                             "Plastic), attached for illustration, not captured with these signals."},
+                "explain_results": [r for v in exps.values() for r in v],
+                "signals": [signal_info(c) for c in (self.signal_columns(self.session_signals_df(seq))
+                                                    if summ["has_signals"] else [])]}
+
+    def sim_step(self) -> dict:
+        """The GinSim step for the How-it-works strip (between Mosaico and Curator), always labelled simulated."""
+        ss = self.sessions()
+        n_ev = sum(s["n_events"] for s in ss)
+        n_exp = sum(s["n_explained"] for s in ss)
+        n_model = sum(s["n_explained_model"] for s in ss)
+        return {"id": "ginsim", "name": "GinSim", "simulated": True, "label": "SIMULATED",
+                "status": "sim" if ss else "empty", "metric": f"{len(ss)} sessions" if ss else "no sessions",
+                "detail": (f"{n_ev} anomalies · {sum(1 for s in ss if s.get('video_url'))} with real footage · "
+                           f"{n_model}/{n_exp} explained by Cosmos 3" if ss else
+                           "gin.sim has not written generated/SIM_* yet"),
+                "source": "gin.sim -> generated/SIM_* (synthetic: true; footage cut from the real VID_* records)"}
+
     # ------------------------------------------------------------------ sources & pipeline
     def sources(self) -> list[dict]:
         recs = self.records()
@@ -838,7 +1257,7 @@ class GinData:
         """The 5 steps with live counts, each naming where its numbers come from."""
         kc = self.kind_counts()
         recs = self.records()
-        srcs = self.sources()
+        srcs = [s for s in self.sources() if not s.get("synthetic")]
         loaded = [s for s in srcs if s["records"]]
         raw = [s for s in srcs if s["raw_present"]]
         mos = mosaico_status()
@@ -950,7 +1369,8 @@ def source_card(sid: str | None) -> dict:
     short = {"usda_gin_camera": "USDA gin-stream camera images", "usda_lint_cleaner": "USDA lint-cleaner trials",
              "usda_plastic_trials": "USDA plastic-removal trials", "usda_film_1919": "USDA film (1919)",
              "usda_nrcs_harvest_2020": "USDA NRCS harvest clips (2020)",
-             "hoefler_film_1948": "Hoefler film (1948)"}.get(sid, s["title"])
+             "hoefler_film_1948": "Hoefler film (1948)",
+             "ginsim": "GinSim (simulated signals)"}.get(sid, s["title"])
     return {"id": sid, "short": short, **s, "attribution": gconf.attribution(sid)}
 
 

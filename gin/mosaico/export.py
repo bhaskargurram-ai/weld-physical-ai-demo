@@ -3,6 +3,9 @@
     python -m gin.mosaico export [--max-images 400] [--out gin/data/export]
 
 - video items: ``export/<clip_id>.mp4`` + ``<clip_id>.json``, one per video record (the whole video; curation cuts it).
+- session items (GinSim, docs/GIN.md section 7): ``export/<SIM seq>.mp4`` + sidecar, one per gin_session: the real
+  archival excerpt, with ``synthetic_signals: true``, ``signal_stats`` (SIMULATED) and ``events`` (the ground-truth
+  anomaly windows, ``t_start``/``t_end`` in session seconds), like the weld sidecars carry defects.
 - image items: photo-only sidecars ``export/<clip_id>.json`` (``media_type: "image"``, ``photos: ["photos/<seq>/<file>"]``),
   one per selected camera frame: class-balanced over the hand labels, up to ``--max-images`` across all days.
 
@@ -22,7 +25,8 @@ from typing import Optional
 from gin.config import SOURCES, attribution, export_dir
 from gin.fetch import class_balanced
 from gin.mosaico.ingest import link_or_copy
-from gin.mosaico.query import camera_frame_bytes, camera_frames, is_offline, list_records, videos
+from gin.mosaico.query import (camera_frame_bytes, camera_frames, get_session, is_offline, list_records, sessions,
+                               videos)
 
 SIDECAR_KEYS = ("clip_id", "sequence_name", "kind", "media_type", "t0_s", "t1_s", "source", "labels")
 
@@ -102,6 +106,68 @@ def export_videos(out: Path) -> list[dict]:
     return res
 
 
+SESSION_EVENT_KEYS = ("type", "t_start", "t_end", "severity", "signals", "note", "peak", "camera_frame")
+
+
+def session_sidecar(g: dict, cid: str, poster: Optional[str]) -> dict:
+    """Export sidecar of one GinSim session (``g`` = ``get_session`` row)."""
+    m = g["meta"]
+    src = source_of("ginsim")
+    src["internal_only"] = bool(m.get("internal_only"))          # inherited from the archival footage licence
+    src["synthetic"] = True
+    vsrc = source_of(m["video_source_id"]) if m.get("video_source_id") in SOURCES else m.get("video_source")
+    events = [{k: e.get(k) for k in SESSION_EVENT_KEYS if e.get(k) is not None} | {"synthetic": True}
+              for e in g["events"]]
+    stats = m.get("signal_stats")
+    if not stats and len(g["signals"]):
+        df = g["signals"]
+        stats = {c: {"mean": round(float(df[c].mean()), 3), "std": round(float(df[c].std()), 3),
+                     "min": round(float(df[c].min()), 3), "max": round(float(df[c].max()), 3)}
+                 for c in df.columns if c not in ("t_ns", "t_s")}
+    return {"clip_id": cid, "sequence_name": g["sequence_name"], "kind": "gin_session", "media_type": "video",
+            "t0_s": 0.0, "t1_s": m.get("duration_s"), "source": src,
+            "labels": {"anomaly_types": list(m.get("anomaly_types") or []), "synthetic_signals": True},
+            "synthetic": True, "synthetic_signals": True, "signal_stats": stats, "events": events,
+            "scene": m.get("footage_shows"), "title": m.get("title"), "scenario": m.get("scenario"),
+            "video": f"{cid}.mp4", "poster": poster, "fps": m.get("fps"), "width": m.get("width"),
+            "height": m.get("height"), "duration_s": m.get("duration_s"), "year": m.get("year"), "color": m.get("color"),
+            "video_seq": m.get("video_seq"), "video_t0_s": m.get("video_t0_s"), "video_t1_s": m.get("video_t1_s"),
+            "video_source": vsrc, "video_note": m.get("video_note"), "footage_window": m.get("footage_window"),
+            "footage_step": m.get("footage_step"), "internal_only": bool(m.get("internal_only")),
+            "read_from": g.get("read_from")}
+
+
+def export_sessions(out: Path) -> list[dict]:
+    """One video item per GinSim session (real archival excerpt + SIMULATED signal stats and anomaly windows)."""
+    res = []
+    for r in sessions():
+        seq = r["sequence_name"]
+        try:
+            g = get_session(seq)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! {seq}: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
+        cid = seq
+        dst = out / f"{cid}.mp4"
+        if g.get("video_path"):
+            link_or_copy(Path(g["video_path"]), dst)
+        elif not is_offline() and _rebuild_video_from_mosaico(seq, dst) is not None:
+            pass
+        else:
+            print(f"  ! {seq}: session video.mp4 missing, skipped", file=sys.stderr)
+            continue
+        poster = None
+        if g.get("poster_path"):
+            poster = f"posters/{cid}.jpg"
+            link_or_copy(Path(g["poster_path"]), out / poster)
+        sc = session_sidecar(g, cid, poster)
+        (out / f"{cid}.json").write_text(json.dumps(sc, indent=2, ensure_ascii=False, default=str))
+        res.append(sc)
+        print(f"  {cid:<24} session {sc['duration_s']} s  SIMULATED signals, {len(sc['events'])} anomaly windows "
+              f"({', '.join(sc['labels']['anomaly_types'])}); footage {sc['video_seq']} {sc['video_t0_s']} s")
+    return res
+
+
 def _clip_id(seq: str, row: dict, used: set[str]) -> str:
     hhmmss = str(row.get("captured_at") or "")[11:19].replace(":", "")
     base = f"{seq}_{hhmmss or row['image_name']}"
@@ -157,7 +223,7 @@ def export(out_dir: Optional[str | Path] = None, max_images: int = 400, clear: b
     out.mkdir(parents=True, exist_ok=True)
     if clear:
         _clear_previous(out)      # stale items of an earlier export must not reach curation
-    res = export_videos(out) + export_images(out, max_images)
+    res = export_videos(out) + export_sessions(out) + export_images(out, max_images)
     with open(out / "clips.jsonl", "w") as f:
         for s in res:
             f.write(json.dumps({k: s.get(k) for k in (*SIDECAR_KEYS, "video", "photos")}, default=str) + "\n")
@@ -171,12 +237,13 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     t = time.time()
     res = export(a.out, a.max_images)
-    n_vid = sum(r["media_type"] == "video" for r in res)
+    n_vid = sum(r["media_type"] == "video" and r["kind"] == "video" for r in res)
+    n_ses = sum(r["kind"] == "gin_session" for r in res)
     imgs = [r for r in res if r["media_type"] == "image"]
     by = {}
     for r in imgs:
         by[r["labels"]["true_class"]] = by.get(r["labels"]["true_class"], 0) + 1
-    print(f"done: {n_vid} video items, {len(imgs)} image items {by} -> {a.out or export_dir()} "
+    print(f"done: {n_vid} video items, {n_ses} GinSim session items (simulated signals), {len(imgs)} image items {by} -> {a.out or export_dir()} "
           f"[{'offline' if is_offline() else 'mosaicod'}] in {time.time() - t:.1f}s")
     return 0
 
