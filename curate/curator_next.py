@@ -238,29 +238,82 @@ def stage_sessions(inputs: list[ClipInput], root: Path) -> Path:
 # Stages the curated set can do without: on failure the clips keep template captions / lite embeddings.
 OPTIONAL_STAGES = {"03-video-caption", "04-video-embed", "05-mp4-index", "06-multimodal-split", "07-multimodal-caption"}
 
-# Older Cosmos-Embed1 revisions import these from transformers.modeling_utils; transformers 5 (Curator's
-# pixi env) only has them in transformers.pytorch_utils. Upstream fixed the import on the Hub; Curator's
-# model-download pins an earlier revision, so the local copy is patched the same way.
-_QFORMER_OLD = re.compile(
-    r"from transformers\.modeling_utils import \((?P<names>[^)]*)\)", re.S)
+# Cosmos-Embed1's remote code (modeling_qformer.py) imports three BERT-era helpers that transformers 5 (Curator's
+# pixi env) no longer ships: older revisions take them from transformers.modeling_utils, newer ones from
+# transformers.pytorch_utils, where find_pruneable_heads_and_indices is gone too. The local copy is patched to use
+# the library's helper when it exists and an equivalent copy (from transformers 4.x) when it does not.
+_HELPER_IMPORT = re.compile(
+    r"from transformers\.(?P<mod>modeling_utils|pytorch_utils) import \((?P<names>[^)]*)\)\n?", re.S)
 _MOVED = ("apply_chunking_to_forward", "find_pruneable_heads_and_indices", "prune_linear_layer")
+COMPAT_MARK = "# weldworld-compat"
+
+_FALLBACKS = {
+    "apply_chunking_to_forward": '''def apply_chunking_to_forward(forward_fn, chunk_size, chunk_dim, *input_tensors):
+    if chunk_size > 0:
+        import torch as _torch
+        num_chunks = input_tensors[0].shape[chunk_dim] // chunk_size
+        chunks = tuple(t.chunk(num_chunks, dim=chunk_dim) for t in input_tensors)
+        return _torch.cat(tuple(forward_fn(*c) for c in zip(*chunks)), dim=chunk_dim)
+    return forward_fn(*input_tensors)''',
+    "find_pruneable_heads_and_indices": '''def find_pruneable_heads_and_indices(heads, n_heads, head_size, already_pruned_heads):
+    import torch as _torch
+    mask = _torch.ones(n_heads, head_size)
+    heads = set(heads) - already_pruned_heads
+    for head in heads:
+        head = head - sum(1 if h < head else 0 for h in already_pruned_heads)
+        mask[head] = 0
+    mask = mask.view(-1).contiguous().eq(1)
+    return heads, _torch.arange(len(mask))[mask].long()''',
+    "prune_linear_layer": '''def prune_linear_layer(layer, index, dim=0):
+    import torch as _torch
+    index = index.to(layer.weight.device)
+    w = layer.weight.index_select(dim, index).detach().clone()
+    b = None
+    if layer.bias is not None:
+        b = layer.bias.detach().clone() if dim == 1 else layer.bias[index].detach().clone()
+    size = list(layer.weight.size())
+    size[dim] = len(index)
+    new = _torch.nn.Linear(size[1], size[0], bias=layer.bias is not None).to(layer.weight.device)
+    new.weight.requires_grad = False
+    new.weight.copy_(w.contiguous())
+    new.weight.requires_grad = True
+    if b is not None:
+        new.bias.requires_grad = False
+        new.bias.copy_(b.contiguous())
+        new.bias.requires_grad = True
+    return new''',
+}
+
+
+def _compat_block(names: list[str]) -> str:
+    out = [f"{COMPAT_MARK}: transformers 5 dropped some of these helpers; use the library's when present"]
+    for n in names:
+        body = "\n".join("        " + ln for ln in _FALLBACKS[n].splitlines())
+        out.append(f"try:\n    from transformers.pytorch_utils import {n}\nexcept ImportError:\n"
+                   f"    try:\n        from transformers.modeling_utils import {n}\n    except ImportError:\n{body}")
+    return "\n".join(out) + "\n"
 
 
 def patch_qformer_source(src: str) -> str | None:
-    """Return ``src`` with the moved helpers imported from pytorch_utils, or None if nothing to change."""
-    m = _QFORMER_OLD.search(src)
-    if not m:
+    """Return ``src`` with the BERT helpers made import-safe on transformers 5, or None if nothing to change
+    (idempotent: a patched file carries COMPAT_MARK)."""
+    if COMPAT_MARK in src:
         return None
-    names = [n.strip() for n in m.group("names").replace("\n", ",").split(",") if n.strip()]
-    moved = [n for n in names if n in _MOVED]
-    if not moved:
+    out, moved_all, first_end = src, [], None
+    for m in reversed(list(_HELPER_IMPORT.finditer(src))):
+        names = [n.strip() for n in m.group("names").replace("\n", ",").split(",") if n.strip()]
+        moved = [n for n in names if n in _MOVED]
+        if not moved:
+            continue
+        keep = [n for n in names if n not in _MOVED]
+        repl = (f"from transformers.{m.group('mod')} import (\n" + "".join(f"    {n},\n" for n in keep) + ")\n"
+                if keep else "")
+        out = out[:m.start()] + repl + out[m.end():]
+        moved_all = moved + [n for n in moved_all if n not in moved]
+        first_end = m.start() + len(repl)
+    if not moved_all:
         return None
-    keep = [n for n in names if n not in _MOVED]
-    new = ""
-    if keep:
-        new += "from transformers.modeling_utils import (\n" + "".join(f"    {n},\n" for n in keep) + ")\n"
-    new += "from transformers.pytorch_utils import (\n" + "".join(f"    {n},\n" for n in moved) + ")"
-    return src[:m.start()] + new + src[m.end():]
+    return out[:first_end] + _compat_block(moved_all) + out[first_end:]
 
 
 def patch_remote_code(models_root: Path | None = None) -> list[Path]:
@@ -278,7 +331,7 @@ def patch_remote_code(models_root: Path | None = None) -> list[Path]:
         except OSError as exc:
             log.warning("could not patch %s: %s", f, exc)
     for f in patched:
-        log.info("patched %s for transformers 5 (helpers moved to transformers.pytorch_utils)", f)
+        log.info("patched %s for transformers 5 (BERT helpers: library copy when present, else local)", f)
     return patched
 
 
