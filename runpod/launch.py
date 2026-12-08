@@ -18,6 +18,7 @@ Uses the Runpod REST API v2 (https://api.runpod.io/v2).
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -180,11 +181,20 @@ class Runpod:
                     time.sleep(min(wait, 30))
                     continue
                 raise ApiError(e.code, text) from None
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (urllib.error.URLError, TimeoutError) as e:   # nothing reached the server: safe to retry
                 if attempt < 5:
                     time.sleep(2 ** attempt)
                     continue
                 raise ApiError(0, str(e)) from None
+            except (http.client.HTTPException, ConnectionError) as e:
+                # the server dropped the connection (e.g. RemoteDisconnected). Reads are safe to repeat; a POST
+                # may already have taken effect, so it is not resent blindly (re-running the launcher is safe:
+                # it reuses the volume and pod it finds).
+                if method in ("GET", "HEAD", "DELETE") and attempt < 5:
+                    time.sleep(2 ** attempt)
+                    continue
+                raise ApiError(0, f"connection to the Runpod API dropped ({type(e).__name__}: {e}); "
+                                  "it is usually brief - run the same command again") from None
         raise ApiError(0, "unreachable")
 
     # --- volumes
@@ -722,8 +732,12 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("RUNPOD_API_KEY is empty (.env)")
     rp = Runpod(cfg.get("RUNPOD_API_KEY", ""))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))   # = detach, see above
-    return {"run": cmd_run, "status": cmd_status, "logs": cmd_logs, "down": cmd_down,
-            "availability": cmd_availability}[args.command](rp, cfg, args)
+    try:
+        return {"run": cmd_run, "status": cmd_status, "logs": cmd_logs, "down": cmd_down,
+                "availability": cmd_availability}[args.command](rp, cfg, args)
+    except ApiError as e:
+        log(f"Runpod API error: {e}")
+        return 1
 
 
 if __name__ == "__main__":

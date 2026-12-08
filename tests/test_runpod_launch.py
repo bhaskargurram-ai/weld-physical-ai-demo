@@ -314,3 +314,33 @@ def test_ctrl_c_only_detaches_and_never_terminates_the_pod(env_file, monkeypatch
     assert launch.main(["run", "--env-file", str(env_file)]) == 130
     assert not any(m == "DELETE" for m, _, _ in api.calls)              # pod left running; it self-terminates
     assert json.loads(launch.STATE_FILE.read_text())["pod_id"] == "pod_1"   # so `logs` / `down` still find it
+
+
+def test_a_dropped_connection_is_retried_for_reads_but_not_resent_for_posts(monkeypatch):
+    import http.client
+    import io
+    monkeypatch.setattr(launch.time, "sleep", lambda s: None)
+    calls = []
+
+    def opener(req, timeout=None):
+        calls.append(req.get_method())
+        if len(calls) == 1:
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return io.BytesIO(b'{"networkVolumes": [{"id": "v1"}]}')
+
+    rp = launch.Runpod("k", opener=opener)
+    assert rp.list_volumes() == [{"id": "v1"}] and calls == ["GET", "GET"]
+
+    calls.clear()
+
+    def post_drops(req, timeout=None):
+        calls.append(req.get_method())
+        raise http.client.RemoteDisconnected("gone")
+
+    rp = launch.Runpod("k", opener=post_drops)
+    try:
+        rp._req("POST", "/pods", body={"name": "x"})
+        raise AssertionError("expected ApiError")
+    except launch.ApiError as e:
+        assert "run the same command again" in str(e)
+    assert calls == ["POST"]
